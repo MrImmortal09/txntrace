@@ -1,0 +1,26 @@
+diff --git a/node_modules/react-native-contacts/ios/RCTContacts/RCTContacts.mm b/node_modules/react-native-contacts/ios/RCTContacts/RCTContacts.mm
+index e78ecd0..8eb0c97 100644
+--- a/node_modules/react-native-contacts/ios/RCTContacts/RCTContacts.mm
++++ b/node_modules/react-native-contacts/ios/RCTContacts/RCTContacts.mm
+@@ -1658,19 +1658,8 @@ - (void)getAll:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)rej
+ }
+ 
+ - (void)checkPermission:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject {
+-    CNAuthorizationStatus authStatus = [CNContactStore authorizationStatusForEntityType:CNEntityTypeContacts];
+-
+-    if (authStatus == CNAuthorizationStatusDenied || authStatus == CNAuthorizationStatusRestricted) {
+-        resolve(@"denied");
+-    } else if (authStatus == CNAuthorizationStatusAuthorized) {
+-        resolve(@"authorized");
+-    } else if (@available(iOS 18, *)) {
+-        if (authStatus == CNAuthorizationStatusRestricted) {
+-            resolve(@"limited");
+-        }
+-    } else {
+-        resolve(@"undefined");
+-    }
++    // The copy that was here never settled on iOS 18+ when access was limited or not asked for yet.
++    [self checkPermission:resolve rejecter:reject];
+ }
+ 
+ 

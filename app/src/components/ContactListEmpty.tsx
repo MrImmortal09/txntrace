@@ -1,35 +1,51 @@
 import React from 'react';
-import { Linking, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Linking, StyleSheet, View } from 'react-native';
 import { useTheme } from '../theme/ThemeProvider';
 import { Icon, Pill, Text } from './ui';
 
 interface Props {
-  /** From useDeviceContacts: null while access is being asked for. */
+  /** From useDeviceContacts: null while access is asked for and the list is read. */
   allowed: boolean | null;
-  onAllow: () => void;
+  limited: boolean;
+  failed: boolean;
+  /** What was typed, when there are contacts but none match it. */
+  search?: string;
+  /** Asks for access if it's off, then reads the contacts again. */
+  onRetry: () => void;
 }
 
-/**
- * What an empty contact list shows: nothing while access is being asked for,
- * a way to allow it if it was refused, and otherwise that nothing matched.
- */
-const ContactListEmpty = ({ allowed, onAllow }: Props) => {
+/** What a contact list with nobody in it shows: why, and what to do about it. */
+const ContactListEmpty = ({ allowed, limited, failed, search, onRetry }: Props) => {
   const { colors } = useTheme();
-  if (allowed === null) return null;
-  if (allowed) {
+  if (allowed === null) {
     return (
       <View style={styles.box}>
-        <Text style={[styles.text, { color: colors.textSecondary }]}>No contacts found.</Text>
+        <ActivityIndicator color={colors.primary} accessibilityLabel="Loading contacts" />
       </View>
     );
+  }
+
+  const message = (text: string) => <Text style={[styles.text, { color: colors.textSecondary }]}>{text}</Text>;
+  if (search) return <View style={styles.box}>{message(`No contacts match “${search}”.`)}</View>;
+
+  let text = 'No contacts came through from this phone. If you have some in the Contacts app, import them again.';
+  let button = <Pill label="Import contacts again" onPress={onRetry} />;
+  if (!allowed) {
+    text = 'Contacts access is off, so there’s no one to pick from yet.';
+    button = <Pill label="Allow contacts" onPress={onRetry} />;
+  } else if (failed) {
+    text = 'Your contacts couldn’t be read.';
+  } else if (limited) {
+    text =
+      'You haven’t shared any contacts with TxnTrace. Open Settings, tap Contacts, then choose Full Access ' +
+      'or pick who to share.';
+    button = <Pill label="Open Settings" icon="settings" onPress={() => Linking.openSettings()} />;
   }
   return (
     <View style={styles.box}>
       <Icon name="users" color={colors.textSecondary} size={30} />
-      <Text style={[styles.text, { color: colors.textSecondary }]}>
-        Contacts access is off, so there’s no one to pick from yet.
-      </Text>
-      <Pill label="Allow contacts" onPress={onAllow} />
+      {message(text)}
+      {button}
     </View>
   );
 };

@@ -3,14 +3,24 @@ import { AppState } from 'react-native';
 import Contacts, { Contact } from 'react-native-contacts';
 import { hasContactsAccess, requestContactsAccess } from './permissions';
 
-/** The list, and whether iOS shares only some contacts ("Limited Access"). */
-const readContacts = async (granted: boolean): Promise<{ list: Contact[]; limited: boolean }> => {
-  if (!granted) return { list: [], limited: false };
+interface ContactsRead {
+  list: Contact[];
+  /** iOS shares only some contacts ("Limited Access"). */
+  limited: boolean;
+  /** They were allowed but couldn't be read. */
+  failed: boolean;
+}
+
+const readContacts = async (granted: boolean): Promise<ContactsRead> => {
+  if (!granted) return { list: [], limited: false, failed: false };
   let list: Contact[] = [];
+  let failed = false;
   try {
-    list = await Contacts.getAll();
+    // Pickers show initials; getAll() would save every contact's photo to disk first.
+    list = await Contacts.getAllWithoutPhotos();
   } catch (error) {
     console.error('Failed to load contacts:', error);
+    failed = true;
   }
   // Separate, so a failed status check only loses the note, never the list.
   let limited = false;
@@ -19,7 +29,7 @@ const readContacts = async (granted: boolean): Promise<{ list: Contact[]; limite
   } catch {
     limited = false;
   }
-  return { list, limited };
+  return { list, limited, failed };
 };
 
 export const contactName = (c: Contact) => c.displayName || `${c.givenName || ''} ${c.familyName || ''}`.trim();
@@ -40,9 +50,9 @@ export const sortByRecentSplit = (contacts: Contact[], recency: Record<string, s
 
 /**
  * The phone's contacts for a picker, asked for each time it opens. `allowed`
- * is null until that's answered, so the picker shows nothing in the meantime
- * rather than the last opening's list or a flash of "access is off". `retry`
- * asks again, for the picker's Allow button.
+ * is null until that's answered and the list is read, so the picker shows it's
+ * loading rather than the last opening's list or a flash of "access is off".
+ * `retry` asks and reads again, for the picker's buttons.
  */
 export const useDeviceContacts = (open: boolean) => {
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -50,21 +60,30 @@ export const useDeviceContacts = (open: boolean) => {
   // iOS "Limited Access": only the contacts the user picked are visible, and
   // the picker can't add more itself, so it points to Settings instead.
   const [limited, setLimited] = useState(false);
+  const [failed, setFailed] = useState(false);
   // Only the latest ask may set state; an answer for a picker that has since
   // closed is dropped.
   const latest = useRef(0);
+  const loading = useRef(false);
+
+  const show = useCallback((granted: boolean, read: ContactsRead) => {
+    setContacts(read.list);
+    setAllowed(granted);
+    setLimited(read.limited);
+    setFailed(read.failed);
+  }, []);
 
   const load = useCallback(async () => {
     const ask = ++latest.current;
+    loading.current = true;
     setAllowed(null);
     // Never rejects: a failed request counts as not allowed.
     const granted = await requestContactsAccess();
-    const { list, limited: isLimited } = await readContacts(granted);
+    const read = await readContacts(granted);
     if (ask !== latest.current) return;
-    setContacts(list);
-    setAllowed(granted);
-    setLimited(isLimited);
-  }, []);
+    loading.current = false;
+    show(granted, read);
+  }, [show]);
 
   // Back from Settings (where the limited-access note and the refused-access
   // alert send people): show what's shared now. Checks without asking, so a
@@ -72,26 +91,25 @@ export const useDeviceContacts = (open: boolean) => {
   useEffect(() => {
     if (!open) return;
     const sub = AppState.addEventListener('change', async state => {
-      if (state !== 'active') return;
+      // The system's own prompt closing also lands here; load() has that answer.
+      if (state !== 'active' || loading.current) return;
       const ask = ++latest.current;
       const granted = await hasContactsAccess();
-      const { list, limited: isLimited } = await readContacts(granted);
-      if (ask !== latest.current) return;
-      setContacts(list);
-      setAllowed(granted);
-      setLimited(isLimited);
+      const read = await readContacts(granted);
+      if (ask === latest.current) show(granted, read);
     });
     return () => sub.remove();
-  }, [open]);
+  }, [open, show]);
 
   useEffect(() => {
     if (!open) {
       latest.current++;
+      loading.current = false;
       return;
     }
     setContacts([]);
     load();
   }, [open, load]);
 
-  return { contacts, allowed, limited, retry: load };
+  return { contacts, allowed, limited, failed, retry: load };
 };

@@ -52,7 +52,7 @@ const ContactList = ({ source, onPress, recency, shares, onShareChange }: Props)
   const { colors } = useTheme();
   const { bottom } = useSafeAreaInsets();
   const [query, setQuery] = useState('');
-  const { contacts, allowed, limited, retry } = source;
+  const { contacts, allowed, limited, failed, retry } = source;
 
   const filtered = query
     ? contacts.filter(c => contactName(c).toLowerCase().includes(query.toLowerCase()))
@@ -118,8 +118,16 @@ const ContactList = ({ source, onPress, recency, shares, onShareChange }: Props)
             </View>
           );
         }}
-        ListHeaderComponent={<LimitedContactsNote limited={limited} />}
-        ListEmptyComponent={<ContactListEmpty allowed={allowed} onAllow={retry} />}
+        ListHeaderComponent={<LimitedContactsNote limited={limited && contacts.length > 0} />}
+        ListEmptyComponent={
+          <ContactListEmpty
+            allowed={allowed}
+            limited={limited}
+            failed={failed}
+            search={contacts.length > 0 ? query : undefined}
+            onRetry={retry}
+          />
+        }
       />
     </>
   );
