@@ -37,7 +37,7 @@ The run then does the following, in order:
 Go to **Actions → Create iOS Release (App Store Connect) → Run workflow** on `main`. It has no inputs.
 
 1. It builds `main` as the version in `app/package.json`, with the minutes since 1970 as the build number, so every upload has a higher number than the last.
-2. It signs the build for the App Store and uploads it to App Store Connect. Once Apple has processed it, usually within half an hour, it shows in **TestFlight**.
+2. It signs the build for the App Store and uploads it to App Store Connect. Once Apple has processed it, usually within half an hour, it shows in **TestFlight**. `ITSAppUsesNonExemptEncryption` in [Info.plist](../app/ios/TxnTrace/Info.plist) answers Apple's export compliance question, so builds aren't held for it. It says no because the app only uses Apple's own encryption; answer again before adding a library that brings its own.
 3. Nothing reaches the App Store until someone picks the build in App Store Connect and sends it for review.
 
 The Android release is what bumps and tags the version, so for a new version run that first, then this. App Store Connect takes further builds of a version only until that version is released on the App Store; after that it needs a new version.
