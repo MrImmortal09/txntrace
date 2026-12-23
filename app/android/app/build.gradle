@@ -123,6 +123,10 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
+    // React Native 0.87 keeps its views in a map that 1.4.0 to 1.4.2 of this library corrupts,
+    // which leaves parts of a screen missing or out of place. Drop once on React Native 0.88.
+    implementation("androidx.collection:collection:1.4.4")
+
     // Google Play In-App Updates SDK
     implementation("com.google.android.play:app-update-ktx:2.1.0")
 
