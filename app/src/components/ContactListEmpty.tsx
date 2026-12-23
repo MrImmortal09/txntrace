@@ -1,6 +1,7 @@
 import React from 'react';
-import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 import { useTheme } from '../theme/ThemeProvider';
+import { Icon, Pill, Text } from './ui';
 
 interface Props {
   /** From useDeviceContacts: null while access is being asked for. */
@@ -16,16 +17,19 @@ const ContactListEmpty = ({ allowed, onAllow }: Props) => {
   const { colors } = useTheme();
   if (allowed === null) return null;
   if (allowed) {
-    return <Text style={[styles.text, styles.box, { color: colors.textSecondary }]}>No contacts found.</Text>;
+    return (
+      <View style={styles.box}>
+        <Text style={[styles.text, { color: colors.textSecondary }]}>No contacts found.</Text>
+      </View>
+    );
   }
   return (
     <View style={styles.box}>
+      <Icon name="users" color={colors.textSecondary} size={30} />
       <Text style={[styles.text, { color: colors.textSecondary }]}>
         Contacts access is off, so there’s no one to pick from yet.
       </Text>
-      <TouchableOpacity style={[styles.button, { backgroundColor: colors.primary }]} onPress={onAllow} accessibilityRole="button">
-        <Text style={[styles.buttonText, { color: colors.onPrimary }]}>Allow contacts</Text>
-      </TouchableOpacity>
+      <Pill label="Allow contacts" onPress={onAllow} />
     </View>
   );
 };
@@ -38,26 +42,22 @@ export const LimitedContactsNote = ({ limited }: { limited: boolean }) => {
   const { colors } = useTheme();
   if (!limited) return null;
   return (
-    <View style={[styles.note, { backgroundColor: colors.background, borderColor: colors.border }]}>
+    <View style={[styles.note, { backgroundColor: colors.field }]}>
       <Text style={[styles.noteText, { color: colors.textSecondary }]}>
         TxnTrace can only see the contacts you chose to share. To add more, open Settings, tap Contacts, then
         Edit Selected Contacts, or choose Full Access.
       </Text>
-      <TouchableOpacity onPress={() => Linking.openSettings()} accessibilityRole="button">
-        <Text style={[styles.noteLink, { color: colors.primary }]}>Open Settings</Text>
-      </TouchableOpacity>
+      <Pill label="Open Settings" icon="settings" small style={styles.noteButton} onPress={() => Linking.openSettings()} />
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  note: { borderWidth: 1, borderRadius: 10, padding: 12, margin: 12 },
-  noteText: { fontSize: 13, lineHeight: 18 },
-  noteLink: { fontSize: 14, fontWeight: '700', marginTop: 8 },
-  box: { alignItems: 'center', marginTop: 40, paddingHorizontal: 32 },
-  text: { textAlign: 'center', fontSize: 15, lineHeight: 21 },
-  button: { marginTop: 16, borderRadius: 10, paddingVertical: 12, paddingHorizontal: 20 },
-  buttonText: { fontSize: 15, fontWeight: '700' },
+  note: { borderRadius: 18, padding: 14, marginVertical: 8 },
+  noteText: { fontSize: 14, lineHeight: 20 },
+  noteButton: { alignSelf: 'flex-start', marginTop: 12 },
+  box: { alignItems: 'center', gap: 16, marginTop: 48, paddingHorizontal: 24 },
+  text: { textAlign: 'center', fontSize: 15.5, lineHeight: 22 },
 });
 
 export default ContactListEmpty;

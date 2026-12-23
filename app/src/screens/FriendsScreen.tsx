@@ -1,7 +1,6 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, Alert } from 'react-native';
+import { Alert, StyleSheet, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { db } from '../db/schema';
 import {
   autoMatchCreditTransaction,
@@ -10,7 +9,24 @@ import {
 } from '../services/settlements';
 import ContactPickerModal, { PickedContact } from '../components/ContactPickerModal';
 import AddExpenseModal from '../components/AddExpenseModal';
+import {
+  Avatar,
+  CardHead,
+  DotNumber,
+  GlassCard,
+  Headline,
+  Icon,
+  Meter,
+  Pill,
+  RoundButton,
+  ScrollScreen,
+  Text,
+  Tile,
+  ToneCard,
+} from '../components/ui';
 import { useTheme } from '../theme/ThemeProvider';
+import { ON_TONE } from '../theme/colors';
+import { formatDayTime, formatMoney, formatWhole } from '../utils/format';
 
 interface PendingMatch {
   id: string;
@@ -29,7 +45,7 @@ interface FriendBalance {
 
 const FriendsScreen = () => {
   const navigation = useNavigation<any>();
-  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const { colors } = useTheme();
   const [pending, setPending] = useState<PendingMatch[]>([]);
   const [friends, setFriends] = useState<FriendBalance[]>([]);
@@ -115,105 +131,148 @@ const FriendsScreen = () => {
     loadData();
   };
 
-  // FriendsScreen's own list only shows contacts with existing history (a
-  // split, settlement, or alias — see the UNION in loadData above), so a
-  // brand-new friend has no row to tap into and reach FriendDetailScreen's
-  // own "+" button. Picking a contact here first is what makes it possible
-  // to start a ledger with someone you've never split anything with yet.
+  // The list only has people with some history (a split, settlement or alias),
+  // so this is how to start a ledger with someone new.
   const handlePickForExpense = (contact: PickedContact) => {
     setAddingExpense(false);
     setExpenseContact(contact);
   };
 
-  return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <View style={[styles.titleRow, { paddingTop: Math.max(insets.top + 16, 16) }]}>
-        <Text style={[styles.title, { color: colors.text }]}>Friends</Text>
-        <TouchableOpacity
-          style={[styles.addButton, { backgroundColor: colors.primary }]}
-          onPress={() => setAddingExpense(true)}
-          accessibilityRole="button"
-          accessibilityLabel="Add an expense with a friend"
-        >
-          <Text style={[styles.addButtonText, { color: colors.onPrimary }]}>+</Text>
-        </TouchableOpacity>
-      </View>
+  const owing = friends.filter(f => f.net_balance > 0);
+  const owed = friends.filter(f => f.net_balance < 0);
+  const owedToYou = owing.reduce((sum, f) => sum + f.net_balance, 0);
+  const youOwe = owed.reduce((sum, f) => sum - f.net_balance, 0);
+  const largest = friends.reduce((most, f) => Math.max(most, Math.abs(f.net_balance)), 0);
+  const firstName = (name: string) => (name || 'Friend').split(' ')[0];
 
-      {pending.length > 0 && (
-        <View style={[styles.pendingSection, { backgroundColor: colors.warning + '1A', borderColor: colors.warning + '55' }]}>
-          <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>Needs matching</Text>
-          {pending.map(item => (
-            <View key={item.id} style={styles.pendingRow}>
-              <View style={styles.pendingInfo}>
-                <Text style={[styles.pendingName, { color: colors.text }]}>{item.merchant_raw || 'Unknown Payer'}</Text>
-                <Text style={[styles.pendingMeta, { color: colors.textSecondary }]}>{new Date(item.date).toLocaleDateString()}</Text>
+  const title =
+    friends.length === 0
+      ? 'No shared bills yet.'
+      : owing.length > 1
+        ? `${owing.length} friends owe you.`
+        : owing.length === 1
+          ? `${firstName(owing[0].contact_name)} owes you.`
+          : owed.length > 0
+            ? `You owe ${owed.length === 1 ? firstName(owed[0].contact_name) : `${owed.length} friends`}.`
+            : 'All settled up.';
+  const remark =
+    friends.length === 0
+      ? 'Split one to start.'
+      : owing.length > 1
+        ? `${firstName(owing[0].contact_name)} owes the most.`
+        : owing.length === 1 && owed.length > 0
+          ? 'You owe a little too.'
+          : owing.length + owed.length === 0
+            ? 'Nobody owes anybody.'
+            : undefined;
+
+  return (
+    <ScrollScreen>
+      <Headline
+        eyebrow="Friends"
+        title={title}
+        remark={remark}
+        action={
+          <RoundButton icon="plus" solid onPress={() => setAddingExpense(true)} accessibilityLabel="Add an expense with a friend" />
+        }
+      />
+
+      {friends.length > 0 ? (
+        <ToneCard tone="violet">
+          <CardHead icon="hand-coins" title={youOwe > owedToYou ? 'You owe, on balance' : 'Owed to you, on balance'} onTone />
+          <DotNumber value={formatWhole(owedToYou - youOwe)} color={ON_TONE.text} maxWidth={width - 72} />
+          <View style={styles.tiles}>
+            <Tile label="They owe" value={formatWhole(owedToYou)} />
+            <Tile label="You owe" value={formatWhole(youOwe)} />
+          </View>
+        </ToneCard>
+      ) : null}
+
+      {pending.length > 0 ? (
+        <GlassCard>
+          <CardHead
+            icon="link"
+            title={pending.length === 1 ? 'Who sent this?' : 'Who sent these?'}
+            note="Match a name once and later payments from it match by themselves."
+          />
+          {pending.map((item, i) => (
+            <View key={item.id} style={[styles.pending, i > 0 && { borderTopWidth: 1, borderTopColor: colors.border }]}>
+              <View style={styles.line}>
+                <View style={styles.flex}>
+                  <Text style={[styles.name, { color: colors.text }]} numberOfLines={1}>{item.merchant_raw || 'Unknown payer'}</Text>
+                  <Text style={[styles.meta, { color: colors.textSecondary }]}>{formatDayTime(item.date)}</Text>
+                </View>
+                <Text style={[styles.amount, { color: colors.success }]}>+{formatMoney(item.amount)}</Text>
               </View>
-              <Text style={[styles.pendingAmount, { color: colors.success }]}>+₹{item.amount.toFixed(2)}</Text>
               <View style={styles.pendingActions}>
-                <TouchableOpacity
-                  style={[styles.mineButton, { borderColor: colors.border, backgroundColor: colors.surface }]}
-                  onPress={() => handleMarkAsMine(item)}
-                >
-                  <Text style={[styles.mineButtonText, { color: colors.textSecondary }]}>Mine</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.matchButtonTouch, { backgroundColor: colors.primary }]}
-                  onPress={() => handleMatch(item)}
-                >
-                  <Text style={[styles.matchButton, { color: colors.onPrimary }]}>Match</Text>
-                </TouchableOpacity>
+                <Pill style={styles.flex} label="Mine" kind="soft" small onPress={() => handleMarkAsMine(item)} />
+                <Pill style={styles.flex} label="Pick a friend" icon="users" small onPress={() => handleMatch(item)} />
               </View>
             </View>
           ))}
-        </View>
-      )}
+        </GlassCard>
+      ) : null}
 
       {friends.length === 0 ? (
-        <View style={styles.center}>
-          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-            No friends yet — split a transaction to get started.
+        <GlassCard>
+          <CardHead icon="users" title="Who owes whom" />
+          <Text style={[styles.empty, { color: colors.textSecondary }]}>
+            Split a payment in Review and your friend’s share is tracked here until they pay you back.
           </Text>
-        </View>
+          <Pill label="Add an expense" icon="plus" onPress={() => setAddingExpense(true)} />
+        </GlassCard>
       ) : (
-        <FlatList
-          data={friends}
-          keyExtractor={item => item.contact_id}
-          contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              style={[styles.friendRow, { backgroundColor: colors.surface, shadowColor: colors.cardShadow }]}
-              onPress={() =>
-                navigation.navigate('FriendDetail', {
-                  contactId: item.contact_id,
-                  contactName: item.contact_name,
-                })
-              }
-            >
-              <Text style={[styles.friendName, { color: colors.text }]}>{item.contact_name}</Text>
-              {item.net_balance > 0 ? (
-                <Text style={[styles.owedAmount, { color: colors.warning }]}>owes ₹{item.net_balance.toFixed(2)}</Text>
-              ) : item.net_balance < 0 ? (
-                <Text style={[styles.youOweAmount, { color: colors.danger }]}>
-                  you owe ₹{Math.abs(item.net_balance).toFixed(2)}
-                </Text>
-              ) : (
-                <Text style={[styles.settledText, { color: colors.success }]}>settled up</Text>
-              )}
-            </TouchableOpacity>
-          )}
-        />
+        <GlassCard style={styles.people}>
+          {friends.map((item, i) => {
+            const settled = item.net_balance === 0;
+            const owes = item.net_balance > 0;
+            return (
+              <TouchableOpacity
+                key={item.contact_id}
+                style={[styles.person, i > 0 && { borderTopWidth: 1, borderTopColor: colors.border }]}
+                onPress={() =>
+                  navigation.navigate('FriendDetail', { contactId: item.contact_id, contactName: item.contact_name })
+                }
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={`${item.contact_name}, ${
+                  settled ? 'settled up' : `${owes ? 'owes you' : 'you owe'} ${formatMoney(item.net_balance)}`
+                }`}
+              >
+                <Avatar name={item.contact_name || 'Friend'} />
+                <View style={styles.flex}>
+                  <View style={styles.line}>
+                    <Text style={[styles.name, styles.flex, { color: colors.text }]} numberOfLines={1}>{item.contact_name}</Text>
+                    {settled ? null : (
+                      <Text style={[styles.amount, { color: colors.text }]}>{formatMoney(item.net_balance)}</Text>
+                    )}
+                  </View>
+                  <Text style={[styles.meta, { color: settled ? colors.textSecondary : owes ? colors.success : colors.danger }]}>
+                    {settled ? 'Settled up' : owes ? 'Owes you' : 'You owe'}
+                  </Text>
+                  {settled ? null : (
+                    <View style={styles.meter}>
+                      <Meter value={Math.abs(item.net_balance) / largest} color={owes ? colors.success : colors.danger} />
+                    </View>
+                  )}
+                </View>
+                <Icon name="chevron-right" color={colors.textSecondary} size={18} />
+              </TouchableOpacity>
+            );
+          })}
+        </GlassCard>
       )}
 
       <ContactPickerModal
         visible={!!matchingTxn}
-        title={matchingTxn ? `Who is "${matchingTxn.merchant_raw}"?` : ''}
+        title={matchingTxn ? `Who is “${matchingTxn.merchant_raw}”?` : ''}
         onCancel={() => setMatchingTxn(null)}
         onSelect={handlePick}
       />
 
       <ContactPickerModal
         visible={addingExpense}
-        title="Who is this expense for?"
+        title="Who is this expense with?"
         onCancel={() => setAddingExpense(false)}
         onSelect={handlePickForExpense}
       />
@@ -228,68 +287,23 @@ const FriendsScreen = () => {
           loadData();
         }}
       />
-    </View>
+    </ScrollScreen>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  titleRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingBottom: 8,
-  },
-  title: { fontSize: 24, fontWeight: 'bold' },
-  addButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addButtonText: { fontSize: 20, fontWeight: '600', lineHeight: 22 },
-  sectionHeader: { fontSize: 13, fontWeight: '700', textTransform: 'uppercase', marginBottom: 8 },
-  pendingSection: { marginHorizontal: 16, marginBottom: 8, padding: 14, borderRadius: 10, borderWidth: 1 },
-  pendingRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8 },
-  pendingInfo: { flex: 1 },
-  pendingName: { fontSize: 15, fontWeight: '600' },
-  pendingMeta: { fontSize: 12, marginTop: 2 },
-  pendingAmount: { fontSize: 15, fontWeight: 'bold', marginRight: 10 },
-  pendingActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  mineButton: {
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-    borderRadius: 6,
-    borderWidth: 1,
-  },
-  mineButtonText: { fontSize: 13, fontWeight: '600' },
-  matchButtonTouch: {
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-    borderRadius: 6,
-  },
-  matchButton: { fontSize: 13, fontWeight: '700' },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 30 },
-  emptyText: { fontSize: 15, textAlign: 'center' },
-  listContent: { padding: 16, paddingTop: 8 },
-  friendRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderRadius: 10,
-    padding: 16,
-    marginBottom: 10,
-    elevation: 2,
-    shadowOpacity: 1,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 8,
-  },
-  friendName: { fontSize: 16, fontWeight: '600' },
-  owedAmount: { fontSize: 15, fontWeight: 'bold' },
-  youOweAmount: { fontSize: 15, fontWeight: 'bold' },
-  settledText: { fontSize: 14, fontWeight: '600' },
+  flex: { flex: 1, minWidth: 0 },
+  tiles: { flexDirection: 'row', gap: 7, marginTop: 16 },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  pending: { paddingVertical: 12 },
+  pendingActions: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  people: { paddingVertical: 8 },
+  person: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, minHeight: 68 },
+  name: { fontSize: 16, fontWeight: '600' },
+  meta: { fontSize: 13, marginTop: 1 },
+  amount: { fontSize: 16, fontWeight: '700' },
+  meter: { marginTop: 7 },
+  empty: { fontSize: 15, lineHeight: 22, marginBottom: 16 },
 });
 
 export default FriendsScreen;

@@ -1,19 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  Modal,
-  ScrollView,
-  Clipboard,
-  ToastAndroid,
-  Platform,
-  Animated,
-  KeyboardAvoidingView,
-  Alert,
-  Keyboard,
-} from 'react-native';
+import { Alert, Animated, Clipboard, Keyboard, Platform, ScrollView, StyleSheet, ToastAndroid, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { useTheme } from '../theme/ThemeProvider';
 import { openLocationInGoogleMaps } from '../utils/maps';
 import { getTransactionReward, setTransactionRewardTier, TransactionRewardInfo } from '../services/creditCards';
@@ -22,6 +8,10 @@ import RewardTierPicker from './RewardTierPicker';
 import TransactionEditForm from './TransactionEditForm';
 import ReportParseForm from './ReportParseForm';
 import { getAuthToken } from '../services/webSync';
+import { formatCategoryName } from '../constants/categories';
+import { formatDayTime, formatMoney } from '../utils/format';
+import { ON_TONE } from '../theme/colors';
+import { Dialog, DotNumber, Icon, Pill, SheetHead, Tag, Text, ToneCard } from './ui';
 
 export interface TransactionRow {
   id: string;
@@ -66,16 +56,23 @@ interface Props {
   onEdited?: (updated: TransactionRow) => void;
 }
 
-const DETAIL_FIELDS: [keyof TransactionRow, string][] = [
-  ['reference', 'Reference'],
-  ['account_last4', 'Account'],
-  ['bank', 'Bank'],
-  ['type', 'Type'],
-  ['category', 'Category'],
-  ['note', 'Note'],
-  ['balance', 'Balance'],
-  ['sender', 'Sender'],
-  ['source', 'Source'],
+const SOURCES: Record<string, string> = {
+  sms: 'Bank message',
+  statement: 'Bank statement',
+  manual: 'Added by you',
+};
+
+const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+const DETAIL_FIELDS: { key: keyof TransactionRow; label: string; show?: (value: any) => string }[] = [
+  { key: 'category', label: 'Category', show: formatCategoryName },
+  { key: 'note', label: 'Note' },
+  { key: 'bank', label: 'Bank' },
+  { key: 'account_last4', label: 'Account', show: digits => `•• ${digits}` },
+  { key: 'balance', label: 'Balance after', show: formatMoney },
+  { key: 'reference', label: 'Reference' },
+  { key: 'sender', label: 'Sender' },
+  { key: 'source', label: 'Source', show: source => SOURCES[source] ?? capitalise(String(source)) },
 ];
 
 /** Which reward tier a credit-card spend earned under, and what it's worth — tap to change the tier. */
@@ -102,18 +99,19 @@ const CardRewardRow = ({ transactionId, cardId, amount }: { transactionId: strin
   return (
     <>
       <TouchableOpacity
-        style={[styles.rewardCard, { backgroundColor: colors.background, borderColor: colors.border }]}
+        style={[styles.box, styles.reward, { backgroundColor: colors.field }]}
         onPress={() => setPicking(true)}
         activeOpacity={0.7}
         accessibilityRole="button"
         accessibilityLabel={`Reward tier: ${tier.label}. Tap to change.`}
       >
-        <View style={styles.rewardTextWrap}>
-          <Text style={[styles.messageCardLabel, { color: colors.textSecondary }]}>
+        <Icon name="gift" color={colors.text} size={20} />
+        <View style={styles.flex}>
+          <Text style={[styles.boxLabel, { color: colors.textSecondary }]}>
             {card.name} reward{info.isExplicit ? '' : ' · auto'}
           </Text>
           <Text style={[styles.rewardTier, { color: colors.text }]} numberOfLines={2}>
-            {tier.label} · {formatTierRate(program, tier)} ▾
+            {tier.label} · {formatTierRate(program, tier)}
           </Text>
           {split ? <Text style={[styles.rewardSplit, { color: colors.success }]}>{split}</Text> : null}
         </View>
@@ -121,6 +119,7 @@ const CardRewardRow = ({ transactionId, cardId, amount }: { transactionId: strin
           {formatUnits(program, reward?.units || 0)}
           {capped ? '\n(capped)' : ''}
         </Text>
+        <Icon name="chevron-down" color={colors.textSecondary} size={16} />
       </TouchableOpacity>
       <RewardTierPicker
         visible={picking}
@@ -142,6 +141,7 @@ const CardRewardRow = ({ transactionId, cardId, amount }: { transactionId: strin
 
 const TransactionDetailModal = ({ transaction, onClose, onEdited }: Props) => {
   const { colors } = useTheme();
+  const { width } = useWindowDimensions();
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [reporting, setReporting] = useState(false);
@@ -228,366 +228,213 @@ const TransactionDetailModal = ({ transaction, onClose, onEdited }: Props) => {
     }, 2000);
   };
 
-  const formattedDate = (() => {
-    if (!transaction.date) return '';
-    try {
-      const cleanDate = transaction.date.includes(' ') && !transaction.date.includes('T')
-        ? transaction.date.replace(' ', 'T')
-        : transaction.date;
-      const d = new Date(cleanDate);
-      if (isNaN(d.getTime())) return transaction.date;
-      return d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-    } catch {
-      return transaction.date;
-    }
-  })();
+  const merchant = transaction.merchant_raw || 'Unknown';
+  const when = formatDayTime(transaction.date);
+  const foreign = foreignAmountLine(transaction);
+  const credit = transaction.type === 'credit';
+  const reading = !editing && !reporting;
+  // The dialog's edge padding, its own padding, and the card's.
+  const amountWidth = Math.min(width - 32, 440) - 40 - 36;
 
   return (
-    <Modal
+    <Dialog
       visible={!!transaction}
-      animationType="fade"
-      transparent
       // Android back steps out of editing or reporting before it closes the sheet.
-      onRequestClose={() => (editing ? leaveEdit(stopEditing) : reporting ? setReporting(false) : onClose())}
+      onClose={() => (editing ? leaveEdit(stopEditing) : reporting ? setReporting(false) : onClose())}
+      // While editing, a tap outside only puts the keyboard away.
+      onBackdrop={() => (reading ? onClose() : Keyboard.dismiss())}
     >
-      <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        {/* While editing, a tap outside only puts the keyboard away. */}
+      <SheetHead
+        title={editing ? 'Edit spend' : reporting ? 'Report a misread' : credit ? 'Money in' : 'Money out'}
+        onClose={() => leaveEdit(onClose)}
+        right={
+          onEdited && reading ? (
+            <Pill
+              label="Edit"
+              icon="pencil"
+              kind="soft"
+              small
+              onPress={() => setEditing(true)}
+              accessibilityLabel="Edit category and note"
+            />
+          ) : null
+        }
+      />
+
+      <ToneCard tone={credit ? 'teal' : 'blue'} style={styles.hero}>
         <TouchableOpacity
-          style={styles.backdrop}
-          activeOpacity={1}
-          onPress={() => (editing || reporting ? Keyboard.dismiss() : onClose())}
-        />
-        <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.cardShadow }]}>
-          {/* Header with Merchant Name */}
-          <View style={styles.header}>
-            <TouchableOpacity
-              style={styles.headerTitleWrap}
-              activeOpacity={0.8}
-              onLongPress={() => handleCopy(transaction.merchant_raw || 'Unknown', 'Merchant')}
-              accessibilityRole="button"
-              accessibilityLabel={`Merchant: ${transaction.merchant_raw || 'Unknown'}. Hold to copy.`}
-            >
-              <Text style={[styles.merchant, { color: colors.text }]} numberOfLines={2} selectable>
-                {transaction.merchant_raw || 'Unknown'}
-              </Text>
-            </TouchableOpacity>
-
-            <View style={styles.headerActions}>
-              {onEdited && !editing && !reporting ? (
-                <TouchableOpacity
-                  style={[styles.editButton, { borderColor: colors.border }]}
-                  onPress={() => setEditing(true)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Edit category and note"
-                >
-                  <Text style={[styles.editButtonText, { color: colors.primary }]}>Edit</Text>
-                </TouchableOpacity>
-              ) : null}
-              <TouchableOpacity onPress={() => leaveEdit(onClose)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <Text style={[styles.closeButton, { color: colors.textSecondary }]}>✕</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          {/* Amount (Hold to copy) */}
+          activeOpacity={0.8}
+          onLongPress={() => handleCopy(merchant, 'Merchant')}
+          accessibilityRole="button"
+          accessibilityLabel={`Merchant: ${merchant}. Hold to copy.`}
+        >
+          <Text style={styles.merchant} numberOfLines={2}>
+            {merchant}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.amount}
+          activeOpacity={0.8}
+          onLongPress={() => handleCopy(transaction.amount.toFixed(2), 'Amount')}
+          accessibilityRole="button"
+          accessibilityLabel={`Amount: ₹${transaction.amount.toFixed(2)}. Hold to copy.`}
+        >
+          <DotNumber value={formatMoney(transaction.amount)} color={ON_TONE.text} pitch={5.4} maxWidth={amountWidth} />
+        </TouchableOpacity>
+        {foreign ? <Text style={styles.heroNote}>{foreign}</Text> : null}
+        {when ? (
           <TouchableOpacity
             activeOpacity={0.8}
-            onLongPress={() => handleCopy(transaction.amount.toFixed(2), 'Amount')}
+            onLongPress={() => handleCopy(when, 'Date')}
             accessibilityRole="button"
-            accessibilityLabel={`Amount: ₹${transaction.amount.toFixed(2)}. Hold to copy.`}
+            accessibilityLabel={`Date: ${when}. Hold to copy.`}
           >
-            <Text
-              style={[styles.amount, { color: transaction.type === 'credit' ? colors.success : colors.danger }]}
-              selectable
-            >
-              {transaction.type === 'credit' ? '+' : '-'}₹{transaction.amount.toFixed(2)}
-            </Text>
+            <Text style={styles.heroNote}>{when}</Text>
           </TouchableOpacity>
+        ) : null}
+        {transaction.location && reading ? (
+          <TouchableOpacity
+            style={styles.location}
+            onPress={() => openLocationInGoogleMaps(transaction.location, transaction.latitude, transaction.longitude)}
+            onLongPress={() => handleCopy(transaction.location, 'Location')}
+            activeOpacity={0.7}
+            hitSlop={{ top: 6, bottom: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel={`Location: ${transaction.location}. Hold to copy or tap to open in Maps.`}
+          >
+            <Icon name="map-pin" color={ON_TONE.text} size={15} />
+            <Text style={styles.locationText} numberOfLines={2}>
+              {transaction.location}
+            </Text>
+            <Icon name="arrow-up-right" color={ON_TONE.text} size={15} />
+          </TouchableOpacity>
+        ) : null}
+      </ToneCard>
 
-          {foreignAmountLine(transaction) ? (
-            <Text style={[styles.foreign, { color: colors.textSecondary }]}>{foreignAmountLine(transaction)}</Text>
+      {reporting ? (
+        <ReportParseForm transaction={transaction} onCancel={() => setReporting(false)} onSent={() => setReporting(false)} />
+      ) : editing ? (
+        <TransactionEditForm
+          transaction={transaction}
+          onCancel={stopEditing}
+          onDirtyChange={trackDirty}
+          onSaved={updated => {
+            stopEditing();
+            onEdited?.(updated);
+          }}
+        />
+      ) : (
+        <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
+          {transaction.card_id && transaction.type === 'debit' ? (
+            <CardRewardRow transactionId={transaction.id} cardId={transaction.card_id} amount={transaction.amount} />
           ) : null}
 
-          {/* Date (Hold to copy) */}
-          {formattedDate ? (
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onLongPress={() => handleCopy(formattedDate, 'Date')}
-              accessibilityRole="button"
-              accessibilityLabel={`Date: ${formattedDate}. Hold to copy.`}
-            >
-              <Text style={[styles.date, { color: colors.textSecondary }]} selectable>
-                {formattedDate}
-              </Text>
-            </TouchableOpacity>
-          ) : null}
+          {DETAIL_FIELDS.map(({ key, label, show }) => {
+            const value = transaction[key];
+            if (value === null || value === undefined || value === '') return null;
+            const text = show ? show(value) : String(value);
 
-          {/* Location */}
-          {transaction.location && !editing && !reporting ? (
-            <TouchableOpacity
-              style={[styles.locationCard, { backgroundColor: colors.background, borderColor: colors.border }]}
-              onPress={() => openLocationInGoogleMaps(transaction.location, transaction.latitude, transaction.longitude)}
-              onLongPress={() => handleCopy(transaction.location, 'Location')}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              accessibilityLabel={`Location: ${transaction.location}. Hold to copy or tap to open in Maps.`}
-            >
-              <Text style={[styles.locationCardText, { color: colors.primary }]} selectable>
-                📍 {transaction.location} <Text style={styles.mapsLink}>(Open in Google Maps ↗)</Text>
-              </Text>
-            </TouchableOpacity>
-          ) : null}
+            return (
+              <TouchableOpacity
+                key={key}
+                style={[styles.field, { borderBottomColor: colors.border }]}
+                activeOpacity={0.7}
+                onLongPress={() => handleCopy(text, label)}
+                onPress={() => handleCopy(text, label)}
+                accessibilityRole="button"
+                accessibilityLabel={`${label}: ${text}. Hold to copy.`}
+              >
+                <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>{label}</Text>
+                <Text style={[styles.fieldValue, { color: colors.text }]} numberOfLines={3}>
+                  {text}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
 
-          {reporting ? (
-            <ReportParseForm transaction={transaction} onCancel={() => setReporting(false)} onSent={() => setReporting(false)} />
-          ) : editing ? (
-            <TransactionEditForm
-              transaction={transaction}
-              onCancel={stopEditing}
-              onDirtyChange={trackDirty}
-              onSaved={updated => {
-                stopEditing();
-                onEdited?.(updated);
-              }}
-            />
-          ) : (
-            <ScrollView style={styles.fieldsScroll} showsVerticalScrollIndicator={false}>
-              {transaction.card_id && transaction.type === 'debit' ? (
-                <CardRewardRow transactionId={transaction.id} cardId={transaction.card_id} amount={transaction.amount} />
-              ) : null}
-
-              {/* Specially Highlighted: Received Message Content (Hold to copy) */}
-              {transaction.sms_body ? (
-                <TouchableOpacity
-                  style={[styles.messageCard, { backgroundColor: colors.background, borderColor: colors.border }]}
-                  activeOpacity={0.8}
-                  onLongPress={() => handleCopy(transaction.sms_body, 'Message')}
-                  onPress={() => handleCopy(transaction.sms_body, 'Message')}
-                  accessibilityRole="button"
-                  accessibilityLabel="Received SMS Message content. Hold to copy."
-                >
-                  <View style={styles.messageHeaderRow}>
-                    <Text style={[styles.messageCardLabel, { color: colors.textSecondary }]}>
-                      Received SMS Message
-                    </Text>
-                    <View style={[styles.copyBadge, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                      <Text style={[styles.copyBadgeText, { color: colors.primary }]}>📋 Hold to copy</Text>
-                    </View>
-                  </View>
-                  <Text style={[styles.messageCardBody, { color: colors.text }]} selectable>
-                    {transaction.sms_body}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-
-              {transaction.sms_body ? (
-                <TouchableOpacity
-                  style={styles.reportLink}
-                  onPress={startReport}
-                  accessibilityRole="button"
-                  accessibilityLabel="Report that this message was read wrong"
-                >
-                  <Text style={[styles.reportLinkText, { color: colors.primary }]}>Read this wrong? Report it</Text>
-                </TouchableOpacity>
-              ) : transaction.source === 'statement' ? (
-                <View style={[styles.messageCard, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                  <Text style={[styles.messageCardLabel, { color: colors.textSecondary }]}>Source</Text>
-                  <Text style={[styles.messageCardBody, styles.sourceBody, { color: colors.text }]}>
-                    Imported from a bank statement, so there’s no message for it.
-                  </Text>
+          {transaction.sms_body ? (
+            <>
+              <TouchableOpacity
+                style={[styles.box, styles.message, { backgroundColor: colors.field }]}
+                activeOpacity={0.8}
+                onLongPress={() => handleCopy(transaction.sms_body, 'Message')}
+                onPress={() => handleCopy(transaction.sms_body, 'Message')}
+                accessibilityRole="button"
+                accessibilityLabel="Received SMS Message content. Hold to copy."
+              >
+                <View style={styles.messageHead}>
+                  <Icon name="message-square-text" color={colors.text} size={17} />
+                  <Text style={[styles.messageTitle, { color: colors.text }]}>The bank’s message</Text>
+                  <Icon name="copy" color={colors.textSecondary} size={15} />
                 </View>
-              ) : null}
+                <Text style={[styles.messageBody, { color: colors.text }]}>{transaction.sms_body}</Text>
+              </TouchableOpacity>
+              <Pill
+                style={styles.report}
+                label="Read this wrong? Report it"
+                icon="flag"
+                kind="soft"
+                small
+                onPress={startReport}
+                accessibilityLabel="Report that this message was read wrong"
+              />
+            </>
+          ) : transaction.source === 'statement' ? (
+            <Text style={[styles.tip, { color: colors.textSecondary }]}>
+              Imported from a bank statement, so there’s no message for it.
+            </Text>
+          ) : null}
 
-              {/* Other Transaction Details (Hold to copy any row) */}
-              {DETAIL_FIELDS.map(([key, label]) => {
-                const value = transaction[key];
-                if (value === null || value === undefined || value === '') return null;
-                const strVal = String(value);
+          <Text style={[styles.tip, { color: colors.textSecondary }]}>Tap any line to copy it.</Text>
+        </ScrollView>
+      )}
 
-                return (
-                  <TouchableOpacity
-                    key={key}
-                    style={[styles.fieldRow, { borderBottomColor: colors.border }]}
-                    activeOpacity={0.7}
-                    onLongPress={() => handleCopy(strVal, label)}
-                    onPress={() => handleCopy(strVal, label)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${label}: ${strVal}. Hold to copy.`}
-                  >
-                    <Text style={[styles.fieldLabel, { color: colors.textSecondary }]} selectable>
-                      {label}
-                    </Text>
-                    <Text style={[styles.fieldValue, { color: colors.text }]} selectable numberOfLines={3}>
-                      {strVal}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-
-              <Text style={[styles.copyTip, { color: colors.textSecondary }]}>
-                💡 Hold any text or message to copy to clipboard
-              </Text>
-            </ScrollView>
-          )}
-
-          {/* Floating Toast Notification on Copy */}
-          {copiedLabel && (
-            <Animated.View
-              style={[
-                styles.toastBadge,
-                {
-                  backgroundColor: colors.text,
-                  opacity: toastOpacity,
-                },
-              ]}
-              pointerEvents="none"
-            >
-              <Text style={[styles.toastText, { color: colors.background }]}>
-                {`✓ Copied ${copiedLabel} to clipboard`}
-              </Text>
-            </Animated.View>
-          )}
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      {copiedLabel ? (
+        <Animated.View style={[styles.toast, { opacity: toastOpacity }]} pointerEvents="none">
+          <Tag kind="lime" icon="check" label={`Copied ${copiedLabel} to clipboard`} />
+        </Animated.View>
+      ) : null}
+    </Dialog>
   );
 };
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.4)' },
-  card: {
-    width: '100%',
-    maxWidth: 420,
-    maxHeight: '82%',
-    borderRadius: 20,
-    padding: 20,
-    shadowOpacity: 0.15,
-    shadowOffset: { width: 0, height: 8 },
-    shadowRadius: 20,
-    elevation: 8,
-    position: 'relative',
-  },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  headerTitleWrap: { flex: 1, marginRight: 12 },
-  merchant: { fontSize: 20, fontWeight: 'bold' },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  editButton: { borderWidth: 1, borderRadius: 8, paddingVertical: 4, paddingHorizontal: 12 },
-  editButtonText: { fontSize: 14, fontWeight: '700' },
-  closeButton: { fontSize: 18, padding: 4 },
-  amount: { fontSize: 32, fontWeight: 'bold', marginTop: 12 },
-  date: { fontSize: 14, marginTop: 4, marginBottom: 12 },
-  foreign: { fontSize: 13, fontWeight: '500', marginTop: 4 },
-  reportLink: { alignSelf: 'flex-start', marginTop: -6, marginBottom: 12, paddingVertical: 4 },
-  reportLinkText: { fontSize: 13, fontWeight: '600' },
-  sourceBody: { marginTop: 6 },
-  locationCard: {
+  flex: { flex: 1 },
+  hero: { padding: 18, borderRadius: 22, marginBottom: 12 },
+  merchant: { color: ON_TONE.text, fontSize: 18, lineHeight: 23, fontWeight: '600' },
+  amount: { marginTop: 12, marginBottom: 6 },
+  heroNote: { color: ON_TONE.soft, fontSize: 14, lineHeight: 20, marginTop: 2 },
+  location: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 10,
-    borderRadius: 8,
+    alignSelf: 'flex-start',
+    gap: 6,
+    borderRadius: 14,
     borderWidth: 1,
-    marginBottom: 14,
+    borderColor: ON_TONE.tileEdge,
+    backgroundColor: ON_TONE.tile,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    marginTop: 12,
   },
-  locationCardText: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  mapsLink: {
-    fontSize: 12,
-    textDecorationLine: 'underline',
-  },
-  fieldsScroll: { marginBottom: 8 },
-
-  // Card reward
-  rewardCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    marginBottom: 14,
-    marginTop: 4,
-  },
-  rewardTextWrap: { flex: 1, marginRight: 12 },
-  rewardTier: { fontSize: 14, fontWeight: '600', marginTop: 4 },
-  rewardSplit: { fontSize: 12, fontWeight: '600', marginTop: 4 },
-  rewardValue: { fontSize: 16, fontWeight: '800', textAlign: 'right' },
-
-  // Message Card
-  messageCard: {
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    marginBottom: 14,
-    marginTop: 4,
-  },
-  messageHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  messageCardLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  copyBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
-  },
-  copyBadgeText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  messageCardBody: {
-    fontSize: 13,
-    lineHeight: 19,
-    fontWeight: '500',
-  },
-
-  // Field Rows
-  fieldRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-  },
-  fieldLabel: { fontSize: 14 },
-  fieldValue: { fontSize: 14, fontWeight: '500', flex: 1, textAlign: 'right', marginLeft: 20 },
-
-  copyTip: {
-    fontSize: 12,
-    textAlign: 'center',
-    marginVertical: 14,
-    fontStyle: 'italic',
-  },
-
-  // Floating Toast
-  toastBadge: {
-    position: 'absolute',
-    bottom: 24,
-    alignSelf: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 20,
-    elevation: 10,
-    shadowColor: '#000',
-    shadowOpacity: 0.25,
-    shadowOffset: { width: 0, height: 4 },
-    shadowRadius: 8,
-    zIndex: 999,
-  },
-  toastText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
+  locationText: { flexShrink: 1, color: ON_TONE.text, fontSize: 14, fontWeight: '600' },
+  scroll: { flexGrow: 0, flexShrink: 1 },
+  box: { borderRadius: 18, padding: 14 },
+  boxLabel: { fontSize: 13 },
+  reward: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 6 },
+  rewardTier: { fontSize: 15, fontWeight: '600', lineHeight: 20, marginTop: 2 },
+  rewardSplit: { fontSize: 13, fontWeight: '600', marginTop: 3 },
+  rewardValue: { fontSize: 16, fontWeight: '700', textAlign: 'right' },
+  field: { flexDirection: 'row', alignItems: 'center', gap: 20, paddingVertical: 12, borderBottomWidth: 1 },
+  fieldLabel: { fontSize: 14.5 },
+  fieldValue: { flex: 1, fontSize: 14.5, lineHeight: 20, fontWeight: '600', textAlign: 'right' },
+  message: { marginTop: 16 },
+  messageHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
+  messageTitle: { flex: 1, fontSize: 14.5, fontWeight: '600' },
+  messageBody: { fontSize: 14, lineHeight: 21 },
+  report: { alignSelf: 'flex-start', marginTop: 10 },
+  tip: { fontSize: 13, lineHeight: 18, textAlign: 'center', marginTop: 14 },
+  toast: { position: 'absolute', bottom: 22, alignSelf: 'center' },
 });
 
 export default TransactionDetailModal;
-

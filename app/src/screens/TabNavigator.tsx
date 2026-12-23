@@ -1,95 +1,63 @@
 import React from 'react';
-import { View, Text, StyleSheet, Platform } from 'react-native';
-import { createBottomTabNavigator, BottomTabBar, BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import { createBottomTabNavigator, BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useTheme } from '../theme/ThemeProvider';
-import { UpdateBanner } from '../components/UpdateBanner';
-import { IconHome, IconDaily, IconReview, IconFriends, IconMore } from '../components/TabIcons';
+import { TabBar } from '../components/TabBar';
+import { TabBarShown } from '../components/ui';
+import { ReviewQueueProvider } from '../services/reviewQueue';
 
-import StatementsScreen from './StatementsScreen';
 import HomeScreen from './HomeScreen';
 import ReviewScreen from './ReviewScreen';
-import DailyScreen from './DailyScreen';
-import LogsScreen from './LogsScreen';
-import FriendsStack from './FriendsStack';
-import SettingsScreen from './SettingsScreen';
 import CardsScreen from './CardsScreen';
 import CardDetailScreen from './CardDetailScreen';
+import FriendsScreen from './FriendsScreen';
+import FriendDetailScreen from './FriendDetailScreen';
+import SettingsScreen from './SettingsScreen';
+import StatementsScreen from './StatementsScreen';
+import LogsScreen from './LogsScreen';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
+const Root = createNativeStackNavigator();
 
-const MoreStack = () => {
-  const { colors } = useTheme();
-  return (
-    <Stack.Navigator screenOptions={{ headerStyle: { backgroundColor: colors.background }, headerTintColor: colors.text }}>
-      <Stack.Screen name="Settings" component={SettingsScreen} />
-      <Stack.Screen name="Statements" component={StatementsScreen} />
-      <Stack.Screen name="Logs" component={LogsScreen} />
-      <Stack.Screen name="Cards" component={CardsScreen} options={{ title: 'Credit Cards' }} />
-      <Stack.Screen name="CardDetail" component={CardDetailScreen} options={({ route }: any) => ({ title: route.params?.title || 'Card' })} />
-    </Stack.Navigator>
-  );
-};
+// Every screen draws its own heading and Back button over the page wash, so
+// the native headers stay off. Swiping back still works.
+const noHeader = { headerShown: false };
 
-const renderTabBar = (props: BottomTabBarProps) => (
-  <>
-    <UpdateBanner />
-    <BottomTabBar {...props} />
-  </>
+const CardsStack = () => (
+  <Stack.Navigator screenOptions={noHeader}>
+    <Stack.Screen name="CardsList" component={CardsScreen} />
+    <Stack.Screen name="CardDetail" component={CardDetailScreen} />
+  </Stack.Navigator>
 );
 
-export const TabNavigator = () => {
-  const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
-  
-  const bottomPadding = insets.bottom > 0 ? insets.bottom : 12;
+const FriendsStack = () => (
+  <Stack.Navigator screenOptions={noHeader}>
+    <Stack.Screen name="FriendsList" component={FriendsScreen} />
+    <Stack.Screen name="FriendDetail" component={FriendDetailScreen} />
+  </Stack.Navigator>
+);
 
-  return (
-    <Tab.Navigator
-      tabBar={renderTabBar}
-      screenOptions={({ route }) => ({
-        headerStyle: { backgroundColor: colors.background, shadowColor: 'transparent', elevation: 0 },
-        headerTintColor: colors.text,
-        tabBarStyle: {
-          backgroundColor: colors.tabBarBg,
-          borderTopColor: colors.border,
-          elevation: 10,
-          shadowColor: colors.cardShadow,
-          shadowOpacity: 1,
-          shadowOffset: { width: 0, height: -4 },
-          shadowRadius: 10,
-          borderTopWidth: 1,
-          height: 60 + bottomPadding,
-          paddingBottom: bottomPadding,
-          paddingTop: 8,
-        },
-        tabBarActiveTintColor: colors.tabBarActive,
-        tabBarInactiveTintColor: colors.tabBarInactive,
-        tabBarIcon: ({ color }) => {
-          if (route.name === 'Home') return <IconHome color={color} />;
-          if (route.name === 'Daily') return <IconDaily color={color} />;
-          if (route.name === 'Review') return <IconReview color={color} />;
-          if (route.name === 'Friends') return <IconFriends color={color} />;
-          if (route.name === 'More') return <IconMore color={color} />;
-          return null;
-        },
-      })}
-    >
-      <Tab.Screen name="Home" component={HomeScreen} options={{ headerShown: false }} />
-      <Tab.Screen name="Daily" component={DailyScreen} />
+const renderTabBar = (props: BottomTabBarProps) => <TabBar {...props} />;
+
+const Tabs = () => (
+  <TabBarShown.Provider value={true}>
+    <Tab.Navigator tabBar={renderTabBar} screenOptions={noHeader}>
+      <Tab.Screen name="Home" component={HomeScreen} />
       <Tab.Screen name="Review" component={ReviewScreen} />
-      <Tab.Screen name="Friends" component={FriendsStack} options={{ headerShown: false }} />
-      <Tab.Screen name="More" component={MoreStack} options={{ headerShown: false }} />
+      <Tab.Screen name="Cards" component={CardsStack} />
+      <Tab.Screen name="Friends" component={FriendsStack} />
     </Tab.Navigator>
-  );
-};
+  </TabBarShown.Provider>
+);
 
-const styles = StyleSheet.create({
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-});
+/** The four tabs, with Settings and what's under it opening over them. */
+export const TabNavigator = () => (
+  <ReviewQueueProvider>
+    <Root.Navigator screenOptions={noHeader}>
+      <Root.Screen name="Tabs" component={Tabs} />
+      <Root.Screen name="Settings" component={SettingsScreen} />
+      <Root.Screen name="Statements" component={StatementsScreen} />
+      <Root.Screen name="Logs" component={LogsScreen} />
+    </Root.Navigator>
+  </ReviewQueueProvider>
+);

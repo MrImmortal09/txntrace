@@ -14,6 +14,10 @@
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 		C704786F30376BAD00BDA2DB /* TxnTraceSMSFilter.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C704786830376BAD00BDA2DB /* TxnTraceSMSFilter.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C7A11E0230400002000AAAA2 /* IngestSMSIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A11E0130400001000AAAA1 /* IngestSMSIntent.swift */; };
+		F0A7000230500002000BBBB2 /* Newsreader72pt-LightItalic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F0A7000130500001000BBBB1 /* Newsreader72pt-LightItalic.ttf */; };
+		F0A7000430500004000BBBB4 /* SchibstedGrotesk-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F0A7000330500003000BBBB3 /* SchibstedGrotesk-Bold.ttf */; };
+		F0A7000630500006000BBBB6 /* SchibstedGrotesk-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F0A7000530500005000BBBB5 /* SchibstedGrotesk-Medium.ttf */; };
+		F0A7000830500008000BBBB8 /* SchibstedGrotesk-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F0A7000730500007000BBBB7 /* SchibstedGrotesk-SemiBold.ttf */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -53,6 +57,10 @@
 		C704786830376BAD00BDA2DB /* TxnTraceSMSFilter.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TxnTraceSMSFilter.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		C7A11E0130400001000AAAA1 /* IngestSMSIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IngestSMSIntent.swift; path = TxnTrace/IngestSMSIntent.swift; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
+		F0A7000130500001000BBBB1 /* Newsreader72pt-LightItalic.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Newsreader72pt-LightItalic.ttf"; sourceTree = "<group>"; };
+		F0A7000330500003000BBBB3 /* SchibstedGrotesk-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "SchibstedGrotesk-Bold.ttf"; sourceTree = "<group>"; };
+		F0A7000530500005000BBBB5 /* SchibstedGrotesk-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "SchibstedGrotesk-Medium.ttf"; sourceTree = "<group>"; };
+		F0A7000730500007000BBBB7 /* SchibstedGrotesk-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "SchibstedGrotesk-SemiBold.ttf"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -117,6 +125,18 @@
 			name = Frameworks;
 			sourceTree = "<group>";
 		};
+		F0A7000930500009000BBBB9 /* Fonts */ = {
+			isa = PBXGroup;
+			children = (
+				F0A7000130500001000BBBB1 /* Newsreader72pt-LightItalic.ttf */,
+				F0A7000330500003000BBBB3 /* SchibstedGrotesk-Bold.ttf */,
+				F0A7000530500005000BBBB5 /* SchibstedGrotesk-Medium.ttf */,
+				F0A7000730500007000BBBB7 /* SchibstedGrotesk-SemiBold.ttf */,
+			);
+			name = Fonts;
+			path = ../src/assets/fonts;
+			sourceTree = "<group>";
+		};
 		832341AE1AAA6A7D00B99B32 /* Libraries */ = {
 			isa = PBXGroup;
 			children = (
@@ -128,6 +148,7 @@
 			isa = PBXGroup;
 			children = (
 				13B07FAE1A68108700A75B9A /* TxnTrace */,
+				F0A7000930500009000BBBB9 /* Fonts */,
 				832341AE1AAA6A7D00B99B32 /* Libraries */,
 				C704786930376BAD00BDA2DB /* TxnTraceSMSFilter */,
 				83CBBA001A601CBA00E9B192 /* Products */,
@@ -244,6 +265,10 @@
 			files = (
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				3B8A7AA9E1B2A4012FDDDFA1 /* PrivacyInfo.xcprivacy in Resources */,
+				F0A7000230500002000BBBB2 /* Newsreader72pt-LightItalic.ttf in Resources */,
+				F0A7000430500004000BBBB4 /* SchibstedGrotesk-Bold.ttf in Resources */,
+				F0A7000630500006000BBBB6 /* SchibstedGrotesk-Medium.ttf in Resources */,
+				F0A7000830500008000BBBB8 /* SchibstedGrotesk-SemiBold.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -379,7 +404,7 @@
 				DEVELOPMENT_TEAM = TJ27FT3Y2M;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = TxnTrace/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -412,7 +437,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "$(TXNTRACE_TEAM_ID:default=TJ27FT3Y2M)";
 				INFOPLIST_FILE = TxnTrace/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -482,7 +507,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					/usr/lib/swift,
 					"$(inherited)",
@@ -557,7 +582,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					/usr/lib/swift,
 					"$(inherited)",
@@ -610,7 +635,7 @@
 				INFOPLIST_FILE = TxnTraceSMSFilter/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = TxnTraceSMSFilter;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -656,7 +681,7 @@
 				INFOPLIST_FILE = TxnTraceSMSFilter/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = TxnTraceSMSFilter;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

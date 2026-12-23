@@ -4,8 +4,5 @@
  * actually responds to.
  */
 
-/** Two taps on a Daily row within this many ms mark it as mine. */
-export const DOUBLE_TAP_DELAY = 280;
-
-/** How far right a Daily row has to be dragged to mark it as mine. */
+/** How far right a row in the Review list has to be dragged to mark it as mine. */
 export const ROW_SWIPE_THRESHOLD = 40;

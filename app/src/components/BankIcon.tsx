@@ -1,7 +1,8 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 import { bankStyleFor } from '../constants/banks';
+import { Text } from './ui/Text';
 
 interface Props {
   bank: string | null | undefined;

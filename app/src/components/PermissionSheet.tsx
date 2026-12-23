@@ -1,9 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState, Linking, Modal, PermissionsAndroid, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AppState, Linking, Modal, PermissionsAndroid, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path, Polyline } from 'react-native-svg';
 import { useTheme } from '../theme/ThemeProvider';
-import { IconFriends } from './TabIcons';
+import { Icon, Pill, Text } from './ui';
 import { ANDROID_PERMISSIONS, PermissionKind, registerPermissionPrompt } from '../services/permissions';
 import { APP_NAME, APP_NAME_FULL } from '../constants/appName';
 
@@ -33,7 +32,7 @@ interface Copy {
 const COPY: Record<PermissionKind, Copy> = {
   sms: {
     title: `Let ${APP_NAME} see bank SMS`,
-    reason: `Your bank texts you after every spend. With SMS access, ${APP_NAME_FULL} adds each one to Daily as it arrives, so you don’t have to type them in.`,
+    reason: `Your bank texts you after every spend. With SMS access, ${APP_NAME_FULL} adds each one to Review as it arrives, so you don’t have to type them in.`,
     points: [
       'Only new messages, from the moment you allow it',
       'Read on this phone. Nothing leaves it unless you use backup or sync',
@@ -83,13 +82,6 @@ interface Request {
   kind: PermissionKind;
   resolve: (granted: boolean) => void;
 }
-
-const SmsIcon = ({ color }: { color: string }) => (
-  <Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <Path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-    <Polyline points="8 10 11 13 16 8" />
-  </Svg>
-);
 
 const StepText = ({ step, style, boldStyle }: { step: Step; style: object; boldStyle: object }) => (
   <Text style={style}>
@@ -216,8 +208,8 @@ export const PermissionSheetHost = () => {
         <View style={[styles.sheet, { backgroundColor: colors.surface, paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
 
-          <View style={[styles.iconCircle, { backgroundColor: colors.primary + '1A' }]}>
-            {kind === 'sms' ? <SmsIcon color={colors.primary} /> : <IconFriends color={colors.primary} size={28} />}
+          <View style={[styles.iconCircle, { backgroundColor: colors.field }]}>
+            <Icon name={kind === 'sms' ? 'message-square-text' : 'users'} color={colors.text} size={27} />
           </View>
 
           <Text style={[styles.title, { color: colors.text }]} accessibilityRole="header">
@@ -238,7 +230,7 @@ export const PermissionSheetHost = () => {
                 </View>
               ))}
               {copy.stuckHint ? (
-                <View style={[styles.hint, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                <View style={[styles.hint, { backgroundColor: colors.field }]}>
                   <StepText step={copy.stuckHint} style={[styles.hintText, { color: colors.textSecondary }]} boldStyle={boldStyle} />
                 </View>
               ) : null}
@@ -247,7 +239,9 @@ export const PermissionSheetHost = () => {
             <View style={styles.list}>
               {copy.points.map(point => (
                 <View key={point} style={styles.item}>
-                  <Text style={[styles.check, { color: colors.success }]}>✓</Text>
+                  <View style={styles.check}>
+                    <Icon name="check" color={colors.success} size={17} strokeWidth={2.8} />
+                  </View>
                   <Text style={textStyle}>{point}</Text>
                 </View>
               ))}
@@ -260,17 +254,8 @@ export const PermissionSheetHost = () => {
             </Text>
           ) : null}
 
-          <TouchableOpacity
-            style={[styles.primary, { backgroundColor: colors.primary }, asking && styles.dimmed]}
-            onPress={stage === 'blocked' ? () => Linking.openSettings() : allow}
-            disabled={asking}
-            accessibilityRole="button"
-          >
-            <Text style={[styles.primaryText, { color: colors.onPrimary }]}>{primaryLabel}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.secondary} onPress={() => finish(false)} accessibilityRole="button">
-            <Text style={[styles.secondaryText, { color: colors.textSecondary }]}>Not now</Text>
-          </TouchableOpacity>
+          <Pill label={primaryLabel} onPress={stage === 'blocked' ? () => Linking.openSettings() : allow} disabled={asking} />
+          <Pill style={styles.secondary} label="Not now" kind="soft" onPress={() => finish(false)} />
         </View>
       </View>
     </Modal>
@@ -279,25 +264,21 @@ export const PermissionSheetHost = () => {
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.4)' },
-  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 24, paddingTop: 10 },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(14, 10, 38, 0.55)' },
+  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 24, paddingTop: 10 },
   handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginBottom: 18 },
   iconCircle: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
-  title: { fontSize: 20, fontWeight: '700', marginBottom: 8 },
+  title: { fontSize: 23, lineHeight: 28, fontWeight: '700', letterSpacing: -0.4, marginBottom: 8 },
   reason: { fontSize: 15, lineHeight: 22, marginBottom: 16 },
   list: { gap: 12, marginBottom: 16 },
   item: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  check: { fontSize: 15, fontWeight: '700', width: 22, textAlign: 'center', lineHeight: 20 },
-  itemText: { flex: 1, fontSize: 14, lineHeight: 20 },
+  check: { width: 22, height: 20, alignItems: 'center', justifyContent: 'center' },
+  itemText: { flex: 1, fontSize: 14.5, lineHeight: 20 },
   bold: { fontWeight: '700' },
   stepNumber: { width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   stepNumberText: { fontSize: 12, fontWeight: '700' },
-  hint: { borderWidth: 1, borderRadius: 12, padding: 12, marginTop: 4 },
+  hint: { borderRadius: 18, padding: 14, marginTop: 4 },
   hintText: { fontSize: 13, lineHeight: 19 },
   note: { fontSize: 13, fontWeight: '600', marginBottom: 12 },
-  primary: { borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
-  primaryText: { fontSize: 16, fontWeight: '700' },
-  dimmed: { opacity: 0.6 },
-  secondary: { paddingVertical: 14, alignItems: 'center' },
-  secondaryText: { fontSize: 15, fontWeight: '600' },
+  secondary: { marginTop: 10 },
 });

@@ -1,21 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  Modal,
-  TextInput,
-  ScrollView,
-  Switch,
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-} from 'react-native';
+import { Alert, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '../theme/ThemeProvider';
 import { CreditCard, deleteCreditCard, saveCreditCard } from '../services/creditCards';
 import { REWARD_PRESETS, clonePresetProgram, findPreset } from '../services/rewards/presets';
 import { RewardProgram, RewardTier, accelerationOf, effectivePercent, formatRupees } from '../services/rewards/engine';
+import { Chip, Field, Icon, Input, Pill, SheetPage, Tag, Text, TextInput, ToggleRow } from './ui';
 
 interface Props {
   visible: boolean;
@@ -186,281 +175,232 @@ const CardEditModal = ({ visible, card, onClose, onSaved }: Props) => {
     ]);
   };
 
-  const inputStyle = [styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }];
   const liveProgram = program;
   const acceleration = accelerationOf(liveProgram);
+  const points = liveProgram?.kind === 'points';
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <KeyboardAvoidingView style={[styles.container, { backgroundColor: colors.background }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={[styles.header, { borderBottomColor: colors.border }]}>
-          <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <Text style={[styles.headerAction, { color: colors.textSecondary }]}>Cancel</Text>
-          </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: colors.text }]}>{card ? 'Edit card' : 'Add card'}</Text>
-          <TouchableOpacity onPress={save} disabled={saving} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <Text style={[styles.headerAction, styles.headerSave, { color: colors.primary }]}>{saving ? 'Saving…' : 'Save'}</Text>
-          </TouchableOpacity>
+    <SheetPage
+      visible={visible}
+      title={card ? 'Edit card' : 'Add a card'}
+      note={card ? undefined : 'Spends are matched to it by the last digits in your bank’s messages.'}
+      onClose={onClose}
+      closeLabel="Cancel"
+      footer={<Pill style={styles.flex} label={card ? 'Save changes' : 'Add card'} onPress={save} busy={saving} />}
+    >
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+        {card?.origin === 'web' ? (
+          <Text style={[styles.callout, { backgroundColor: colors.field, color: colors.text }]}>
+            This card comes from the web app, so its name, digits and limit are overwritten on the next web sync.
+            Statement dates and rewards stay on this phone.
+          </Text>
+        ) : null}
+
+        <Field label="Name" value={name} onChangeText={setName} placeholder="e.g. SBI Cashback" />
+        <View style={styles.row}>
+          <Field
+            containerStyle={styles.flex}
+            label="Last digits"
+            value={last4}
+            onChangeText={setLast4}
+            placeholder="1234"
+            keyboardType="number-pad"
+            maxLength={6}
+          />
+          <Field containerStyle={styles.flex} label="Bank (optional)" value={bank} onChangeText={setBank} placeholder="HDFC Bank" />
+        </View>
+        <View style={styles.row}>
+          <Field
+            containerStyle={[styles.flex, styles.tight]}
+            label="Statement day"
+            value={statementDay}
+            onChangeText={setStatementDay}
+            placeholder="e.g. 15"
+            keyboardType="number-pad"
+            maxLength={2}
+          />
+          <Field
+            containerStyle={[styles.flex, styles.tight]}
+            label="Due day (optional)"
+            value={dueDay}
+            onChangeText={setDueDay}
+            placeholder="e.g. 5"
+            keyboardType="number-pad"
+            maxLength={2}
+          />
+        </View>
+        <Text style={[styles.help, { color: colors.textSecondary }]}>
+          The day of the month each one falls on. Without a due day, payment is assumed due 20 days after the statement.
+        </Text>
+
+        <Field label="Credit limit (optional)" value={creditLimit} onChangeText={setCreditLimit} placeholder="₹" keyboardType="decimal-pad" />
+        <Field
+          label="Forex markup % (optional)"
+          value={forexMarkup}
+          onChangeText={setForexMarkup}
+          placeholder="e.g. 3.5"
+          keyboardType="decimal-pad"
+          hint="Added to spends in another currency, on top of the day’s exchange rate. Banks charge 18% GST on the markup, so 3.5% really costs 4.13%: enter that to count the GST too. Changing it re-prices this card’s past foreign spends."
+        />
+
+        <Text style={[styles.section, { color: colors.text }]} accessibilityRole="header">
+          Rewards
+        </Text>
+        <View style={styles.chips}>
+          <Chip label="No rewards" selected={presetId === null} onPress={() => pickPreset(null)} />
+          {REWARD_PRESETS.map(p => (
+            <Chip key={p.id} label={p.name} selected={presetId === p.id} onPress={() => pickPreset(p.id)} />
+          ))}
         </View>
 
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          {card?.origin === 'web' ? (
-            <View style={[styles.callout, { backgroundColor: colors.surface, borderLeftColor: colors.warning }]}>
-              <Text style={[styles.calloutText, { color: colors.textSecondary }]}>
-                This card comes from the web app — its name, digits and limit are overwritten on the next web sync.
-                Statement dates and rewards stay on this phone.
-              </Text>
-            </View>
-          ) : null}
+        {liveProgram ? (
+          <>
+            {points ? (
+              <View style={styles.row}>
+                <Field
+                  containerStyle={styles.flex}
+                  label="1 point = ₹"
+                  value={pointValue}
+                  onChangeText={setPointValue}
+                  keyboardType="decimal-pad"
+                />
+                <Field
+                  containerStyle={styles.flex}
+                  label="Earned per ₹"
+                  value={blockSize}
+                  onChangeText={setBlockSize}
+                  keyboardType="number-pad"
+                />
+              </View>
+            ) : null}
+            {acceleration && points ? (
+              <ToggleRow
+                label="Round the whole spend"
+                hint={`When a spend crosses ${formatRupees(acceleration.threshold)}: on rounds it into ₹${
+                  blockSize || '?'
+                } blocks once, off rounds the part below and the part above separately (can lose a few points).`}
+                value={!!liveProgram.roundWholeSpend}
+                onChange={v => setProgram({ ...liveProgram, roundWholeSpend: v })}
+              />
+            ) : null}
+            <ToggleRow
+              label="Credited automatically"
+              hint="Off if you have to redeem it yourself. You’ll get a balance and a way to mark it redeemed."
+              value={liveProgram.autoCredit}
+              onChange={v => setProgram({ ...liveProgram, autoCredit: v })}
+            />
 
-          <Text style={[styles.section, { color: colors.text }]}>Card</Text>
-          <Text style={[styles.label, { color: colors.textSecondary }]}>Name</Text>
-          <TextInput style={inputStyle} value={name} onChangeText={setName} placeholder="e.g. SBI Cashback" placeholderTextColor={colors.textSecondary} />
-
-          <View style={styles.row}>
-            <View style={styles.col}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>Last digits</Text>
-              <TextInput style={inputStyle} value={last4} onChangeText={setLast4} placeholder="1234" keyboardType="number-pad" maxLength={6} placeholderTextColor={colors.textSecondary} />
-            </View>
-            <View style={styles.col}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>Bank (optional)</Text>
-              <TextInput style={inputStyle} value={bank} onChangeText={setBank} placeholder="HDFC Bank" placeholderTextColor={colors.textSecondary} />
-            </View>
-          </View>
-
-          <View style={styles.row}>
-            <View style={styles.col}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>Statement day</Text>
-              <TextInput style={inputStyle} value={statementDay} onChangeText={setStatementDay} placeholder="e.g. 15" keyboardType="number-pad" maxLength={2} placeholderTextColor={colors.textSecondary} />
-            </View>
-            <View style={styles.col}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>Due day (optional)</Text>
-              <TextInput style={inputStyle} value={dueDay} onChangeText={setDueDay} placeholder="e.g. 5" keyboardType="number-pad" maxLength={2} placeholderTextColor={colors.textSecondary} />
-            </View>
-          </View>
-          <Text style={[styles.help, { color: colors.textSecondary }]}>
-            Day of the month the statement is generated. Without a due day, payment is assumed due 20 days after the statement.
-          </Text>
-
-          <Text style={[styles.label, { color: colors.textSecondary }]}>Credit limit (optional)</Text>
-          <TextInput style={inputStyle} value={creditLimit} onChangeText={setCreditLimit} placeholder="₹" keyboardType="decimal-pad" placeholderTextColor={colors.textSecondary} />
-
-          <Text style={[styles.label, { color: colors.textSecondary }]}>Forex markup % (optional)</Text>
-          <TextInput style={inputStyle} value={forexMarkup} onChangeText={setForexMarkup} placeholder="e.g. 3.5" keyboardType="decimal-pad" placeholderTextColor={colors.textSecondary} />
-          <Text style={[styles.help, { color: colors.textSecondary }]}>
-            Added to spends in another currency, on top of the day's exchange rate. Banks charge 18% GST on the markup,
-            so 3.5% really costs 4.13%: enter that to count the GST too. Changing it re-prices this card's past foreign spends.
-          </Text>
-
-          <Text style={[styles.section, { color: colors.text }]}>Rewards</Text>
-          <View style={styles.chips}>
-            <TouchableOpacity
-              style={[styles.chip, { borderColor: presetId === null ? colors.primary : colors.border, backgroundColor: presetId === null ? colors.primary : colors.surface }]}
-              onPress={() => pickPreset(null)}
-            >
-              <Text style={[styles.chipText, { color: presetId === null ? '#fff' : colors.text }]}>No rewards</Text>
-            </TouchableOpacity>
-            {REWARD_PRESETS.map(p => {
-              const active = presetId === p.id;
+            <Text style={[styles.section, { color: colors.text }]} accessibilityRole="header">
+              Reward tiers
+            </Text>
+            <Text style={[styles.help, styles.helpHigh, { color: colors.textSecondary }]}>
+              Rates are {points ? `points per ₹${blockSize || '?'}` : '% cashback'}. The default is used when a spend
+              matches no other tier.
+            </Text>
+            {tierDrafts.map((draft, index) => {
+              const isDefault = liveProgram.defaultTierId === draft.tier.id;
+              const rate = numOrNull(draft.rate);
+              const pct = rate !== null && points
+                ? effectivePercent({ ...liveProgram, pointValue: numOrNull(pointValue) || 0, blockSize: numOrNull(blockSize) || 0 }, rate)
+                : null;
+              // The accelerating tier always counts toward its own threshold, so it gets no toggle.
+              const showCounts = acceleration && !draft.tier.accelerateAfter;
+              const counts = draft.tier.countsTowardThreshold ?? (rate !== null && rate > 0);
               return (
-                <TouchableOpacity
-                  key={p.id}
-                  style={[styles.chip, { borderColor: active ? colors.primary : colors.border, backgroundColor: active ? colors.primary : colors.surface }]}
-                  onPress={() => pickPreset(p.id)}
+                <View
+                  key={draft.tier.id}
+                  style={[styles.tier, { backgroundColor: colors.field, borderColor: isDefault ? colors.primary : 'transparent' }]}
                 >
-                  <Text style={[styles.chipText, { color: active ? '#fff' : colors.text }]}>{p.name}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {liveProgram ? (
-            <>
-              <View style={[styles.box, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                <Text style={[styles.boxTitle, { color: colors.text }]}>
-                  {liveProgram.kind === 'points' ? 'Reward points' : 'Cashback'}
-                </Text>
-                {liveProgram.kind === 'points' ? (
-                  <View style={styles.row}>
-                    <View style={styles.col}>
-                      <Text style={[styles.label, { color: colors.textSecondary }]}>1 point = ₹</Text>
-                      <TextInput style={inputStyle} value={pointValue} onChangeText={setPointValue} keyboardType="decimal-pad" placeholderTextColor={colors.textSecondary} />
-                    </View>
-                    <View style={styles.col}>
-                      <Text style={[styles.label, { color: colors.textSecondary }]}>Earned per ₹</Text>
-                      <TextInput style={inputStyle} value={blockSize} onChangeText={setBlockSize} keyboardType="number-pad" placeholderTextColor={colors.textSecondary} />
-                    </View>
-                  </View>
-                ) : null}
-                {acceleration && liveProgram.kind === 'points' ? (
-                  <View style={[styles.switchRow, styles.switchGap]}>
-                    <View style={styles.flex}>
-                      <Text style={[styles.switchLabel, { color: colors.text }]}>Round the whole spend</Text>
-                      <Text style={[styles.help, styles.noMargin, { color: colors.textSecondary }]}>
-                        When a spend crosses {formatRupees(acceleration.threshold)}: on = round it into ₹{blockSize || '?'} blocks
-                        once; off = round the part below and the part above separately (can lose a few points).
-                      </Text>
-                    </View>
-                    <Switch
-                      value={!!liveProgram.roundWholeSpend}
-                      onValueChange={v => setProgram({ ...liveProgram, roundWholeSpend: v })}
-                      trackColor={{ true: colors.primary, false: colors.border }}
+                  <View style={styles.tierRow}>
+                    <TextInput
+                      style={[styles.tierLabel, { color: colors.text }]}
+                      value={draft.label}
+                      onChangeText={t => updateDraft(index, { label: t })}
+                      placeholder="Category"
+                      placeholderTextColor={colors.textSecondary}
+                      accessibilityLabel="Tier name"
+                      multiline
                     />
-                  </View>
-                ) : null}
-                <View style={styles.switchRow}>
-                  <View style={styles.flex}>
-                    <Text style={[styles.switchLabel, { color: colors.text }]}>Credited automatically</Text>
-                    <Text style={[styles.help, styles.noMargin, { color: colors.textSecondary }]}>
-                      Off if you have to redeem it yourself — you'll get a balance and a "mark redeemed" button.
+                    <Input
+                      style={styles.rate}
+                      value={draft.rate}
+                      onChangeText={t => updateDraft(index, { rate: t })}
+                      keyboardType="decimal-pad"
+                      placeholder="0"
+                      accessibilityLabel={`${draft.label || 'Tier'} rate`}
+                    />
+                    <Text style={[styles.unit, { color: colors.textSecondary }]}>
+                      {points ? (pct !== null ? `≈${Math.round(pct * 100) / 100}%` : 'pts') : '%'}
                     </Text>
                   </View>
-                  <Switch
-                    value={liveProgram.autoCredit}
-                    onValueChange={v => setProgram({ ...liveProgram, autoCredit: v })}
-                    trackColor={{ true: colors.primary, false: colors.border }}
-                  />
-                </View>
-              </View>
-
-              <Text style={[styles.label, { color: colors.textSecondary }]}>
-                Tiers — rate is {liveProgram.kind === 'points' ? `points per ₹${blockSize || '?'}` : '% cashback'}. Tap ★ to make one the default.
-              </Text>
-              {tierDrafts.map((draft, index) => {
-                const isDefault = liveProgram.defaultTierId === draft.tier.id;
-                const rate = numOrNull(draft.rate);
-                const pct = rate !== null && liveProgram.kind === 'points'
-                  ? effectivePercent({ ...liveProgram, pointValue: numOrNull(pointValue) || 0, blockSize: numOrNull(blockSize) || 0 }, rate)
-                  : null;
-                // The accelerating tier always counts toward its own threshold, so it gets no toggle.
-                const showCounts = acceleration && !draft.tier.accelerateAfter;
-                const counts = draft.tier.countsTowardThreshold ?? (rate !== null && rate > 0);
-                return (
-                  <View key={draft.tier.id} style={[styles.tierCard, { backgroundColor: colors.surface, borderColor: isDefault ? colors.primary : colors.border }]}>
-                    <View style={styles.tierRow}>
-                      <TouchableOpacity
+                  <View style={styles.tierFoot}>
+                    {isDefault ? (
+                      <Tag kind="lime" icon="check" label="Default" />
+                    ) : (
+                      <Pill
+                        label="Make default"
+                        kind="soft"
+                        small
                         onPress={() => setProgram({ ...liveProgram, defaultTierId: draft.tier.id })}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                        accessibilityLabel={isDefault ? 'Default tier' : 'Make default tier'}
-                      >
-                        <Text style={[styles.star, { color: isDefault ? colors.warning : colors.textSecondary }]}>{isDefault ? '★' : '☆'}</Text>
-                      </TouchableOpacity>
-                      <TextInput
-                        style={[styles.tierLabel, { color: colors.text }]}
-                        value={draft.label}
-                        onChangeText={t => updateDraft(index, { label: t })}
-                        placeholder="Category"
-                        placeholderTextColor={colors.textSecondary}
-                        multiline
                       />
-                      <View style={styles.rateWrap}>
-                        <TextInput
-                          style={[styles.rateInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
-                          value={draft.rate}
-                          onChangeText={t => updateDraft(index, { rate: t })}
-                          keyboardType="decimal-pad"
-                          placeholder="0"
-                          placeholderTextColor={colors.textSecondary}
-                        />
-                        <Text style={[styles.rateUnit, { color: colors.textSecondary }]}>
-                          {liveProgram.kind === 'points' ? (pct !== null ? `≈${Math.round(pct * 100) / 100}%` : 'pts') : '%'}
-                        </Text>
-                      </View>
-                      {!isDefault ? (
-                        <TouchableOpacity onPress={() => removeDraft(index)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                          <Text style={[styles.remove, { color: colors.danger }]}>✕</Text>
-                        </TouchableOpacity>
-                      ) : (
-                        <View style={styles.removeSpacer} />
-                      )}
-                    </View>
-                    {showCounts ? (
+                    )}
+                    <View style={styles.flex} />
+                    {!isDefault ? (
                       <TouchableOpacity
-                        style={styles.countsRow}
-                        onPress={() => updateDraft(index, { tier: { ...draft.tier, countsTowardThreshold: !counts } })}
-                        hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-                        accessibilityRole="checkbox"
-                        accessibilityState={{ checked: counts }}
+                        style={styles.remove}
+                        onPress={() => removeDraft(index)}
+                        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${draft.label || 'tier'}`}
                       >
-                        <Text style={[styles.countsBox, { color: counts ? colors.success : colors.textSecondary }]}>{counts ? '☑' : '☐'}</Text>
-                        <Text style={[styles.countsText, { color: counts ? colors.text : colors.textSecondary }]}>
-                          Counts toward {formatRupees(acceleration.threshold)}
-                        </Text>
+                        <Icon name="trash-2" color={colors.danger} size={18} />
                       </TouchableOpacity>
                     ) : null}
                   </View>
-                );
-              })}
-              <TouchableOpacity style={[styles.addTier, { borderColor: colors.border }]} onPress={addDraft}>
-                <Text style={[styles.addTierText, { color: colors.primary }]}>+ Add tier</Text>
-              </TouchableOpacity>
-              {liveProgram.caps.length > 0 ? (
-                <Text style={[styles.help, { color: colors.textSecondary }]}>
-                  Caps applied: {liveProgram.caps.map(c => `${c.label} ${liveProgram.kind === 'points' ? `${c.limit} pts` : `₹${c.limit}`}/${c.period}`).join(', ')}
-                </Text>
-              ) : null}
-            </>
-          ) : null}
+                  {showCounts ? (
+                    <ToggleRow
+                      label={`Counts toward ${formatRupees(acceleration.threshold)}`}
+                      value={counts}
+                      onChange={v => updateDraft(index, { tier: { ...draft.tier, countsTowardThreshold: v } })}
+                    />
+                  ) : null}
+                </View>
+              );
+            })}
+            <Pill label="Add a tier" icon="plus" kind="soft" onPress={addDraft} />
+            {liveProgram.caps.length > 0 ? (
+              <Text style={[styles.help, styles.caps, { color: colors.textSecondary }]}>
+                Caps applied: {liveProgram.caps.map(c => `${c.label} ${points ? `${c.limit} pts` : `₹${c.limit}`}/${c.period}`).join(', ')}
+              </Text>
+            ) : null}
+          </>
+        ) : null}
 
-          {card ? (
-            <TouchableOpacity style={[styles.deleteButton, { borderColor: colors.danger }]} onPress={confirmDelete}>
-              <Text style={[styles.deleteText, { color: colors.danger }]}>Delete card</Text>
-            </TouchableOpacity>
-          ) : null}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </Modal>
+        {card ? <Pill style={styles.delete} label="Delete card" icon="trash-2" kind="danger" onPress={confirmDelete} /> : null}
+      </ScrollView>
+    </SheetPage>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-  },
-  headerTitle: { fontSize: 17, fontWeight: '700' },
-  headerAction: { fontSize: 16 },
-  headerSave: { fontWeight: '700' },
-  content: { padding: 16, paddingBottom: 48 },
-  section: { fontSize: 17, fontWeight: '700', marginTop: 8, marginBottom: 10 },
-  label: { fontSize: 13, fontWeight: '600', marginBottom: 6 },
-  help: { fontSize: 12, lineHeight: 17, marginTop: -6, marginBottom: 14 },
-  noMargin: { marginTop: 2, marginBottom: 0 },
-  input: { borderRadius: 10, borderWidth: 1, padding: 12, fontSize: 16, marginBottom: 14 },
+  flex: { flex: 1 },
+  content: { paddingHorizontal: 18, paddingBottom: 28 },
+  callout: { borderRadius: 18, padding: 14, fontSize: 14, lineHeight: 20, marginBottom: 16 },
   row: { flexDirection: 'row', gap: 12 },
-  col: { flex: 1 },
-  flex: { flex: 1, marginRight: 12 },
-  callout: { borderLeftWidth: 3, padding: 10, borderRadius: 6, marginBottom: 16 },
-  calloutText: { fontSize: 13, lineHeight: 19 },
+  tight: { marginBottom: 0 },
+  help: { fontSize: 13, lineHeight: 18, marginTop: 6, marginBottom: 16 },
+  helpHigh: { marginTop: -6, marginBottom: 12 },
+  caps: { marginTop: 14, marginBottom: 0 },
+  section: { fontSize: 18, fontWeight: '700', marginTop: 14, marginBottom: 12 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
-  chip: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 7 },
-  chipText: { fontSize: 13, fontWeight: '600' },
-  box: { borderWidth: 1, borderRadius: 12, padding: 14, marginBottom: 16 },
-  boxTitle: { fontSize: 15, fontWeight: '700', marginBottom: 10 },
-  switchRow: { flexDirection: 'row', alignItems: 'center' },
-  switchLabel: { fontSize: 14, fontWeight: '600' },
-  tierCard: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, marginBottom: 8 },
+  tier: { borderWidth: 1.5, borderRadius: 18, padding: 12, marginBottom: 10 },
   tierRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  countsRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, marginLeft: 28 },
-  countsBox: { fontSize: 16 },
-  countsText: { fontSize: 12, fontWeight: '600' },
-  switchGap: { marginBottom: 12 },
-  star: { fontSize: 20 },
-  tierLabel: { flex: 1, fontSize: 14, paddingVertical: 4 },
-  rateWrap: { alignItems: 'center' },
-  rateInput: { width: 64, borderWidth: 1, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 8, fontSize: 15, textAlign: 'right' },
-  rateUnit: { fontSize: 11, marginTop: 2 },
-  remove: { fontSize: 16, paddingHorizontal: 2 },
-  removeSpacer: { width: 20 },
-  addTier: { borderWidth: 1, borderStyle: 'dashed', borderRadius: 10, paddingVertical: 10, alignItems: 'center', marginBottom: 14 },
-  addTierText: { fontSize: 14, fontWeight: '600' },
-  deleteButton: { borderWidth: 1, borderRadius: 10, paddingVertical: 13, alignItems: 'center', marginTop: 20 },
-  deleteText: { fontSize: 15, fontWeight: '600' },
+  tierLabel: { flex: 1, fontSize: 15.5, fontWeight: '600', paddingVertical: 4 },
+  rate: { width: 70, minHeight: 40, paddingVertical: 6, paddingHorizontal: 10, textAlign: 'right' },
+  unit: { fontSize: 13, minWidth: 22 },
+  tierFoot: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, minHeight: 34 },
+  remove: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  delete: { marginTop: 26 },
 });
 
 export default CardEditModal;

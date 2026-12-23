@@ -1,11 +1,30 @@
-import React, { useCallback, useLayoutEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { Alert, ScrollView, StyleSheet, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { useTheme } from '../theme/ThemeProvider';
+import { ON_TONE } from '../theme/colors';
+import { formatMoney } from '../utils/format';
 import CardEditModal from '../components/CardEditModal';
 import AmountPromptModal from '../components/AmountPromptModal';
 import RewardTierPicker from '../components/RewardTierPicker';
 import TransactionDetailModal, { TransactionRow } from '../components/TransactionDetailModal';
+import {
+  CardHead,
+  Chip,
+  DotNumber,
+  GlassCard,
+  Icon,
+  Meter,
+  Pill,
+  RoundButton,
+  Screen,
+  ScrollScreen,
+  Tag,
+  Text,
+  Tile,
+  ToneCard,
+  TopBar,
+} from '../components/ui';
 import { loadTransaction } from '../services/transactionEdits';
 import {
   CreditCard,
@@ -48,6 +67,7 @@ const CardDetailScreen = () => {
   const route = useRoute<any>();
   const cardId: string = route.params?.cardId;
   const { colors } = useTheme();
+  const { width } = useWindowDimensions();
 
   const [card, setCard] = useState<CreditCard | null>(null);
   const [overview, setOverview] = useState<CardOverview | null>(null);
@@ -62,10 +82,9 @@ const CardDetailScreen = () => {
     const next = await getCreditCard(cardId);
     setCard(next);
     if (!next) return;
-    navigation.setOptions({ title: next.name });
     setOverview(await getCardOverview(next));
     setEntries(await loadRewardEntries(next.id));
-  }, [cardId, navigation]);
+  }, [cardId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -73,18 +92,8 @@ const CardDetailScreen = () => {
     }, [load])
   );
 
-  useLayoutEffect(() => {
-    navigation.setOptions({
-      headerRight: () => (
-        <TouchableOpacity onPress={() => setEditing(true)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-          <Text style={[styles.headerButton, { color: colors.primary }]}>Edit</Text>
-        </TouchableOpacity>
-      ),
-    });
-  }, [navigation, colors.primary]);
-
   if (!card) {
-    return <View style={[styles.container, { backgroundColor: colors.background }]} />;
+    return <Screen>{null}</Screen>;
   }
 
   const program = card.program;
@@ -144,42 +153,52 @@ const CardDetailScreen = () => {
     load();
   };
 
+  const acceleration = accelerationOf(program);
+
+  // What the bank gave against what it should have, for a closed cycle.
   const renderCompare = (c: CycleSummary) => {
     if (!program) return null;
     if (c.isCurrent) {
       return (
-        <Text style={[styles.compareNote, { color: colors.textSecondary }]}>
-          Cycle still open — closes {formatShortDate(c.end)}.
+        <Text style={[styles.note, { color: colors.textSecondary }]}>
+          Still open. It closes on {formatShortDate(c.end)}.
         </Text>
       );
     }
-    if (c.receivedUnits === null) {
-      return (
-        <TouchableOpacity onPress={() => setPrompt({ kind: 'received', cycle: c })}>
-          <Text style={[styles.link, { color: colors.primary }]}>
-            Log {program.kind === 'points' ? 'points credited' : 'cashback received'} for this statement →
-          </Text>
-        </TouchableOpacity>
-      );
-    }
-    const diff = c.receivedUnits - c.expectedUnits;
+    const logged = c.receivedUnits !== null;
+    const diff = logged ? c.receivedUnits! - c.expectedUnits : 0;
     // Under ₹1 / 1 point is rounding on the bank's side, not a missed credit.
     const ok = Math.abs(diff) < 1;
     return (
-      <TouchableOpacity onPress={() => setPrompt({ kind: 'received', cycle: c })}>
-        <Text style={[styles.compareNote, { color: ok ? colors.success : diff < 0 ? colors.danger : colors.warning }]}>
-          {ok
-            ? `✓ Matches — received ${formatUnits(program, c.receivedUnits)}`
-            : diff < 0
-              ? `Short by ${formatUnits(program, -diff)} — received ${formatUnits(program, c.receivedUnits)}`
-              : `${formatUnits(program, diff)} more than expected — received ${formatUnits(program, c.receivedUnits)}`}
-          <Text style={{ color: colors.textSecondary }}>  (edit)</Text>
-        </Text>
-      </TouchableOpacity>
+      <View style={styles.compare}>
+        {logged ? (
+          <>
+            <Tag
+              kind={ok ? 'lime' : diff < 0 ? 'danger' : 'peach'}
+              icon={ok ? 'check' : 'triangle-alert'}
+              label={
+                ok
+                  ? 'Matches'
+                  : diff < 0
+                    ? `Short by ${formatUnits(program, -diff)}`
+                    : `${formatUnits(program, diff)} more than expected`
+              }
+            />
+            <Text style={[styles.received, { color: colors.textSecondary }]}>
+              You got {formatUnits(program, c.receivedUnits!)}
+            </Text>
+          </>
+        ) : null}
+        <Pill
+          label={logged ? 'Change' : `Log the ${program.kind === 'points' ? 'points' : 'cashback'} you got`}
+          icon={logged ? undefined : 'pencil'}
+          kind={logged ? 'soft' : 'solid'}
+          small
+          onPress={() => setPrompt({ kind: 'received', cycle: c })}
+        />
+      </View>
     );
   };
-
-  const acceleration = accelerationOf(program);
 
   // Progress toward the card's spend-threshold bonus — resets every statement date, not the due date.
   const renderAcceleration = (c: CycleSummary) => {
@@ -188,28 +207,23 @@ const CardDetailScreen = () => {
     const reached = c.eligibleSpend >= threshold;
     const remaining = threshold - c.eligibleSpend;
     const boosted = formatMultiplier(program, acceleratedRate);
-    const progress = Math.min(1, c.eligibleSpend / threshold);
     return (
       <View style={[styles.accel, { borderTopColor: colors.border }]}>
         <View style={styles.line}>
-          <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>
-            {boosted} threshold ({formatRupees(threshold)})
-          </Text>
-          <Text style={[styles.lineValue, { color: reached ? colors.success : colors.text }]}>
-            {formatRupees(c.eligibleSpend)} / {formatRupees(threshold)}
+          <Text style={[styles.lineLabel, { color: colors.text }]}>{boosted} rewards</Text>
+          <Text style={[styles.lineValue, { color: colors.text }]}>
+            {formatRupees(c.eligibleSpend)} of {formatRupees(threshold)}
           </Text>
         </View>
-        <View style={[styles.track, { backgroundColor: colors.border }]}>
-          <View style={[styles.fill, { width: `${progress * 100}%`, backgroundColor: reached ? colors.success : colors.primary }]} />
-        </View>
-        <Text style={[styles.muted, { color: reached ? colors.success : colors.textSecondary }]}>
+        <Meter value={c.eligibleSpend / threshold} color={reached ? colors.success : colors.link} height={7} />
+        <Text style={[styles.note, { color: colors.textSecondary }]}>
           {reached
-            ? `${boosted} ${c.isCurrent ? 'unlocked' : 'reached'} — ${formatRupees(c.acceleratedSpend)} earned at ${boosted}${
+            ? `${c.isCurrent ? 'Unlocked' : 'Reached'}: ${formatRupees(c.acceleratedSpend)} earned at ${boosted}${
                 c.isCurrent ? `, and every spend until ${formatShortDate(c.end)} does too` : ''
               }.`
             : c.isCurrent
-              ? `Spend ${formatRupees(remaining)} more by ${formatShortDate(c.end)} (statement date) and everything after earns ${boosted} instead of ${formatMultiplier(program, baseRate)}.`
-              : `Fell ${formatRupees(remaining)} short — everything earned ${formatMultiplier(program, baseRate)}.`}
+              ? `Spend ${formatRupees(remaining)} more by ${formatShortDate(c.end)} and everything after earns ${boosted} instead of ${formatMultiplier(program, baseRate)}.`
+              : `Fell ${formatRupees(remaining)} short, so everything earned ${formatMultiplier(program, baseRate)}.`}
         </Text>
       </View>
     );
@@ -217,184 +231,168 @@ const CardDetailScreen = () => {
 
   const redemptions = entries.filter(e => e.kind === 'redeemed');
   const days = overview ? daysUntil(overview.dueDate) : 0;
+  const unbilled = Math.max(0, overview?.current.netSpend || 0);
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+    <ScrollScreen>
+      <TopBar
+        onBack={() => navigation.goBack()}
+        right={<Pill label="Edit card" icon="pencil" kind="soft" small onPress={() => setEditing(true)} />}
+      />
+      <View style={styles.heading}>
+        <Text style={[styles.name, { color: colors.text }]} accessibilityRole="header">{card.name}</Text>
+        <Text style={[styles.about, { color: colors.textSecondary }]}>
           •• {card.last4 || '—'}
           {card.statement_day ? ` · statement on the ${ordinal(card.statement_day)}` : ''}
           {card.due_day ? ` · due on the ${ordinal(card.due_day)}` : ''}
         </Text>
+      </View>
 
-        {!overview ? (
-          <TouchableOpacity
-            style={[styles.box, { backgroundColor: colors.surface, borderColor: colors.warning }]}
-            onPress={() => setEditing(true)}
-          >
-            <Text style={[styles.boxTitle, { color: colors.text }]}>Add a statement date</Text>
-            <Text style={[styles.muted, { color: colors.textSecondary }]}>
-              Needed to split spends into billing cycles and work out what's due.
-            </Text>
-          </TouchableOpacity>
-        ) : (
-          <>
-            <View style={[styles.box, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <Text style={[styles.boxTitle, { color: colors.text }]}>
-                Statement of {formatShortDate(overview.lastStatementDate)}
-              </Text>
-              <TouchableOpacity style={styles.line} onPress={() => setPrompt({ kind: 'statement' })}>
-                <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>
-                  Billed {overview.billedIsManual ? '(from statement)' : '(estimated)'}
-                </Text>
-                <Text style={[styles.lineValue, { color: colors.text }]}>
-                  {formatRupees(overview.billed, 2)} <Text style={[styles.editHint, { color: colors.primary }]}>edit</Text>
-                </Text>
-              </TouchableOpacity>
-              <View style={styles.line}>
-                <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>Paid since statement</Text>
-                <Text style={[styles.lineValue, { color: colors.success }]}>{formatRupees(overview.paidSinceStatement, 2)}</Text>
-              </View>
-              <View style={[styles.line, styles.totalLine, { borderTopColor: colors.border }]}>
-                <Text style={[styles.totalLabel, { color: colors.text }]}>Left to pay</Text>
-                <Text style={[styles.totalValue, { color: overview.toPay > 0 ? colors.danger : colors.success }]}>
-                  {overview.toPay > 0 ? formatRupees(overview.toPay, 2) : 'Paid ✓'}
-                </Text>
-              </View>
-              {overview.toPay > 0 ? (
-                <Text style={[styles.muted, { color: days <= 3 ? colors.danger : colors.textSecondary }]}>
-                  Due {formatShortDate(overview.dueDate)} · {dueLabel(days)}
-                </Text>
-              ) : null}
+      {!overview ? (
+        <GlassCard>
+          <CardHead
+            icon="calendar"
+            title="Add a statement date"
+            note="It’s needed to split spends into billing cycles and work out what’s due."
+          />
+          <Pill label="Add it" onPress={() => setEditing(true)} />
+        </GlassCard>
+      ) : (
+        <>
+          <ToneCard tone="blue">
+            <CardHead
+              title="Left to pay"
+              onTone
+              right={
+                overview.toPay > 0 ? (
+                  <Tag
+                    kind={days <= 3 ? 'peach' : 'white'}
+                    icon="calendar-clock"
+                    label={`${formatShortDate(overview.dueDate)} · ${dueLabel(days)}`}
+                  />
+                ) : (
+                  <Tag kind="lime" icon="check" label="Paid" />
+                )
+              }
+            />
+            <DotNumber value={formatMoney(overview.toPay)} color={ON_TONE.text} maxWidth={width - 72} />
+            <View style={styles.tiles}>
+              <Tile label={`Billed ${formatShortDate(overview.lastStatementDate)}`} value={formatMoney(overview.billed)} />
+              <Tile label="Paid since" value={formatMoney(overview.paidSinceStatement)} />
             </View>
-
-            <View style={[styles.box, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <View style={styles.line}>
-                <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>
-                  Unbilled ({formatShortDate(overview.current.start)} – {formatShortDate(overview.current.end)})
-                </Text>
-                <Text style={[styles.lineValue, { color: colors.text }]}>
-                  {formatRupees(Math.max(0, overview.current.netSpend), 2)}
-                </Text>
-              </View>
+            <View style={[styles.tiles, styles.tilesNext]}>
+              <Tile label="Not billed yet" value={formatMoney(unbilled)} />
               {card.credit_limit ? (
-                <View style={styles.line}>
-                  <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>Available (est.)</Text>
-                  <Text style={[styles.lineValue, { color: colors.text }]}>
-                    {formatRupees(Math.max(0, card.credit_limit - overview.toPay - Math.max(0, overview.current.netSpend)))}
-                  </Text>
-                </View>
+                <Tile
+                  label="Limit left"
+                  value={`≈ ${formatRupees(Math.max(0, card.credit_limit - overview.toPay - unbilled))}`}
+                />
               ) : null}
             </View>
+            <View style={styles.billed}>
+              <Text style={styles.billedNote}>
+                {overview.billedIsManual ? 'Billed amount from your statement.' : 'Billed amount worked out from messages.'}
+              </Text>
+              <Pill
+                label={overview.billedIsManual ? 'Change' : 'Enter the real one'}
+                kind="onToneSoft"
+                small
+                onPress={() => setPrompt({ kind: 'statement' })}
+              />
+            </View>
+          </ToneCard>
 
-            {program && !program.autoCredit ? (
-              <View style={[styles.box, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                <Text style={[styles.boxTitle, { color: colors.text }]}>Unredeemed rewards</Text>
-                <Text style={[styles.bigValue, { color: colors.success }]}>
-                  {formatUnits(program, overview.balanceUnits)}
-                  {program.kind === 'points' ? (
-                    <Text style={[styles.muted, { color: colors.textSecondary }]}>
-                      {'  '}≈ {formatRupees(overview.balanceUnits * program.pointValue, 2)}
-                    </Text>
-                  ) : null}
-                </Text>
-                <Text style={[styles.muted, { color: colors.textSecondary }]}>
-                  Credited through the last statement. {formatUnits(program, overview.current.expectedUnits)} more is
-                  accruing this cycle.
-                </Text>
-                {overview.balanceUnits > 0 ? (
-                  <TouchableOpacity
-                    style={[styles.primaryButton, { backgroundColor: colors.primary }]}
-                    onPress={() => setPrompt({ kind: 'redeem' })}
-                  >
-                    <Text style={styles.primaryButtonText}>Mark all as redeemed</Text>
-                  </TouchableOpacity>
-                ) : null}
-                {redemptions.map(entry => (
-                  <TouchableOpacity key={entry.id} style={styles.line} onLongPress={() => confirmDeleteEntry(entry)}>
-                    <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>
-                      Redeemed {formatShortDate(parseTxnDate(entry.date))} · {formatUnits(program, entry.units)}
-                    </Text>
-                    <Text style={[styles.lineValue, { color: colors.text }]}>{formatRupees(entry.amount, 2)}</Text>
-                  </TouchableOpacity>
-                ))}
-                {redemptions.length > 0 ? (
-                  <Text style={[styles.hint, { color: colors.textSecondary }]}>Hold a redemption to remove it.</Text>
-                ) : null}
-              </View>
-            ) : null}
-
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>Billing cycles</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-              {overview.cycles.map(c => {
-                const active = c.key === cycle?.key;
-                return (
-                  <TouchableOpacity
-                    key={c.key}
-                    style={[
-                      styles.chip,
-                      { borderColor: active ? colors.primary : colors.border, backgroundColor: active ? colors.primary : colors.surface },
-                    ]}
-                    onPress={() => setSelectedKey(c.key)}
-                  >
-                    <Text style={[styles.chipText, { color: active ? '#fff' : colors.text }]}>
-                      {c.isCurrent ? 'Current' : formatShortDate(c.end)}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-
-            {cycle ? (
-              <>
-                <View style={[styles.box, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                  <Text style={[styles.muted, { color: colors.textSecondary }]}>
-                    {formatShortDate(cycle.start)} – {formatShortDate(cycle.end)}
+          {program && !program.autoCredit ? (
+            <GlassCard>
+              <CardHead
+                icon="gift"
+                title="Rewards to redeem"
+                note={`Credited through the last statement. ${formatUnits(program, overview.current.expectedUnits)} more is building up this cycle.`}
+              />
+              <Text style={[styles.balance, { color: colors.text }]}>
+                {formatUnits(program, overview.balanceUnits)}
+                {program.kind === 'points' ? (
+                  <Text style={[styles.worth, { color: colors.textSecondary }]}>
+                    {'  '}≈ {formatRupees(overview.balanceUnits * program.pointValue, 2)}
                   </Text>
-                  <View style={styles.line}>
-                    <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>Spends</Text>
-                    <Text style={[styles.lineValue, { color: colors.text }]}>{formatRupees(cycle.spend, 2)}</Text>
-                  </View>
-                  {cycle.refunds > 0 ? (
-                    <View style={styles.line}>
-                      <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>Refunds / cashback</Text>
-                      <Text style={[styles.lineValue, { color: colors.success }]}>−{formatRupees(cycle.refunds, 2)}</Text>
-                    </View>
-                  ) : null}
-                  {cycle.payments > 0 ? (
-                    <View style={styles.line}>
-                      <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>Payments made</Text>
-                      <Text style={[styles.lineValue, { color: colors.success }]}>{formatRupees(cycle.payments, 2)}</Text>
-                    </View>
-                  ) : null}
-                  {program ? (
-                    <>
-                      <View style={[styles.line, styles.totalLine, { borderTopColor: colors.border }]}>
-                        <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>
-                          Expected {program.kind === 'points' ? 'points' : 'cashback'}
-                        </Text>
-                        <Text style={[styles.lineValue, { color: colors.success }]}>
-                          {formatUnits(program, cycle.expectedUnits)}
-                          {program.kind === 'points' ? ` · ${formatRupees(cycle.expectedValue, 2)}` : ''}
-                        </Text>
-                      </View>
-                      {renderCompare(cycle)}
-                    </>
-                  ) : null}
-                  {renderAcceleration(cycle)}
-                </View>
-
-                {cycle.txns.length === 0 ? (
-                  <Text style={[styles.muted, styles.centered, { color: colors.textSecondary }]}>No transactions in this cycle.</Text>
                 ) : null}
-                {cycle.txns.map(txn => {
+              </Text>
+              {overview.balanceUnits > 0 ? (
+                <Pill style={styles.redeem} label="Mark all as redeemed" onPress={() => setPrompt({ kind: 'redeem' })} />
+              ) : null}
+              {redemptions.map(entry => (
+                <View key={entry.id} style={styles.line}>
+                  <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>
+                    Redeemed {formatShortDate(parseTxnDate(entry.date))} · {formatUnits(program, entry.units)}
+                  </Text>
+                  <Text style={[styles.lineValue, { color: colors.text }]}>{formatRupees(entry.amount, 2)}</Text>
+                  <RoundButton icon="trash-2" size={32} onPress={() => confirmDeleteEntry(entry)} accessibilityLabel="Remove this redemption" />
+                </View>
+              ))}
+            </GlassCard>
+          ) : null}
+
+          <Text style={[styles.section, { color: colors.text }]} accessibilityRole="header">Billing cycles</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.cycles} contentContainerStyle={styles.chips}>
+            {overview.cycles.map(c => (
+              <Chip
+                key={c.key}
+                label={c.isCurrent ? 'Current' : formatShortDate(c.end)}
+                selected={c.key === cycle?.key}
+                onPress={() => setSelectedKey(c.key)}
+              />
+            ))}
+          </ScrollView>
+
+          {cycle ? (
+            <>
+              <GlassCard>
+                <CardHead icon="calendar" title={`${formatShortDate(cycle.start)} to ${formatShortDate(cycle.end)}`} />
+                <View style={styles.line}>
+                  <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>Spent</Text>
+                  <Text style={[styles.lineValue, { color: colors.text }]}>{formatRupees(cycle.spend, 2)}</Text>
+                </View>
+                {cycle.refunds > 0 ? (
+                  <View style={styles.line}>
+                    <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>Refunds and cashback</Text>
+                    <Text style={[styles.lineValue, { color: colors.success }]}>−{formatRupees(cycle.refunds, 2)}</Text>
+                  </View>
+                ) : null}
+                {cycle.payments > 0 ? (
+                  <View style={styles.line}>
+                    <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>Payments made</Text>
+                    <Text style={[styles.lineValue, { color: colors.success }]}>{formatRupees(cycle.payments, 2)}</Text>
+                  </View>
+                ) : null}
+                {program ? (
+                  <>
+                    <View style={styles.line}>
+                      <Text style={[styles.lineLabel, { color: colors.textSecondary }]}>
+                        {program.kind === 'points' ? 'Points' : 'Cashback'} it should earn
+                      </Text>
+                      <Text style={[styles.lineValue, { color: colors.text }]}>
+                        {formatUnits(program, cycle.expectedUnits)}
+                        {program.kind === 'points' ? ` · ${formatRupees(cycle.expectedValue, 2)}` : ''}
+                      </Text>
+                    </View>
+                    {renderCompare(cycle)}
+                  </>
+                ) : null}
+                {renderAcceleration(cycle)}
+              </GlassCard>
+
+              <GlassCard style={styles.txns}>
+                {cycle.txns.length === 0 ? (
+                  <Text style={[styles.empty, { color: colors.textSecondary }]}>No transactions in this cycle.</Text>
+                ) : null}
+                {cycle.txns.map((txn, i) => {
                   const isDebit = txn.type === 'debit';
                   const reward = overview.rewards.get(txn.id);
                   const tier = isDebit && program ? resolveTier(program, txn) : null;
                   const capped = reward && reward.units < reward.uncappedUnits;
                   const split = tier && program && reward ? formatAcceleratedSplit(program, tier, reward) : null;
                   return (
-                    <View key={txn.id} style={[styles.txn, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                    <View key={txn.id} style={[styles.txn, i > 0 && { borderTopWidth: 1, borderTopColor: colors.border }]}>
                       {/* Only this line opens the sheet. Wrapping the whole row would
                           merge the tier chip into it for VoiceOver, out of reach. */}
                       <TouchableOpacity
@@ -404,44 +402,48 @@ const CardDetailScreen = () => {
                         accessibilityRole="button"
                         accessibilityLabel={`${txn.merchant_raw || 'Transaction'}, ${formatRupees(txn.amount, 2)}. Opens the message and reward tier.`}
                       >
-                        <View style={styles.txnMain}>
-                          <Text style={[styles.txnMerchant, { color: colors.text }]} numberOfLines={1}>
+                        <View style={styles.flex}>
+                          <Text style={[styles.merchant, { color: colors.text }]} numberOfLines={1}>
                             {txn.merchant_raw || (isDebit ? 'Spend' : 'Credit')}
                           </Text>
-                          <Text style={[styles.txnDate, { color: colors.textSecondary }]}>
+                          <Text style={[styles.date, { color: colors.textSecondary }]}>
                             {formatShortDate(parseTxnDate(txn.date))}
                             {!isDebit ? (isRefundCredit(txn) ? ' · refund' : ' · payment') : ''}
                           </Text>
                         </View>
-                        <Text style={[styles.txnAmount, { color: isDebit ? colors.text : colors.success }]}>
-                          {isDebit ? '' : '+'}
-                          {formatRupees(txn.amount, 2)}
+                        <Text style={[styles.amount, { color: isDebit ? colors.text : colors.success }]}>
+                          {isDebit ? '−' : '+'}
+                          {formatMoney(txn.amount)}
                         </Text>
                       </TouchableOpacity>
                       {tier && program ? (
                         <TouchableOpacity
-                          style={[styles.tierChip, { borderColor: txn.reward_tier ? colors.primary : colors.border }]}
+                          style={[styles.tier, { backgroundColor: colors.field }]}
                           onPress={() => setPickerTxn(txn)}
+                          activeOpacity={0.7}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Reward tier: ${tier.label}. Tap to change.`}
                         >
-                          <Text style={[styles.tierChipText, { color: colors.textSecondary }]} numberOfLines={1}>
+                          <Text style={[styles.tierLabel, { color: colors.text }]} numberOfLines={1}>
                             {tier.label}
-                            {txn.reward_tier ? '' : ' · auto'} ▾
+                            {txn.reward_tier ? '' : ' · auto'}
                           </Text>
-                          <Text style={[styles.tierEarn, { color: reward && reward.units > 0 ? colors.success : colors.textSecondary }]}>
+                          <Text style={[styles.earned, { color: reward && reward.units > 0 ? colors.success : colors.textSecondary }]}>
                             {formatUnits(program, reward?.units || 0)}
                             {capped ? ' (capped)' : ''}
                           </Text>
+                          <Icon name="chevron-down" color={colors.textSecondary} size={15} />
                         </TouchableOpacity>
                       ) : null}
-                      {split ? <Text style={[styles.splitText, { color: colors.success }]}>{split}</Text> : null}
+                      {split ? <Text style={[styles.split, { color: colors.success }]}>{split}</Text> : null}
                     </View>
                   );
                 })}
-              </>
-            ) : null}
-          </>
-        )}
-      </ScrollView>
+              </GlassCard>
+            </>
+          ) : null}
+        </>
+      )}
 
       <CardEditModal
         visible={editing}
@@ -510,58 +512,43 @@ const CardDetailScreen = () => {
         onSubmit={submitPrompt}
         onClose={() => setPrompt(null)}
       />
-    </View>
+    </ScrollScreen>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  content: { padding: 16, paddingBottom: 48 },
-  headerButton: { fontSize: 16, fontWeight: '600' },
-  subtitle: { fontSize: 13, marginBottom: 12 },
-  box: { borderWidth: 1, borderRadius: 14, padding: 16, marginBottom: 12 },
-  boxTitle: { fontSize: 15, fontWeight: '700', marginBottom: 8 },
-  line: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 5 },
-  lineLabel: { fontSize: 14, flex: 1, marginRight: 12 },
-  lineValue: { fontSize: 14, fontWeight: '600' },
-  editHint: { fontSize: 12, fontWeight: '600' },
-  totalLine: { borderTopWidth: 1, marginTop: 6, paddingTop: 10 },
-  totalLabel: { fontSize: 15, fontWeight: '700' },
-  totalValue: { fontSize: 18, fontWeight: '800' },
-  muted: { fontSize: 13, lineHeight: 18, marginTop: 4 },
-  hint: { fontSize: 11, marginTop: 6 },
-  centered: { textAlign: 'center', marginVertical: 12 },
-  bigValue: { fontSize: 24, fontWeight: '800' },
-  primaryButton: { borderRadius: 10, paddingVertical: 12, alignItems: 'center', marginTop: 12, marginBottom: 6 },
-  primaryButtonText: { color: '#fff', fontSize: 15, fontWeight: '700' },
-  sectionTitle: { fontSize: 17, fontWeight: '700', marginTop: 8, marginBottom: 10 },
-  chips: { gap: 8, paddingBottom: 12 },
-  chip: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 7 },
-  chipText: { fontSize: 13, fontWeight: '600' },
-  compareNote: { fontSize: 13, fontWeight: '600', marginTop: 8 },
-  link: { fontSize: 13, fontWeight: '600', marginTop: 8 },
-  txn: { borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 8 },
-  txnTop: { flexDirection: 'row', alignItems: 'center' },
-  txnMain: { flex: 1, marginRight: 12 },
-  txnMerchant: { fontSize: 15, fontWeight: '600' },
-  txnDate: { fontSize: 12, marginTop: 2 },
-  txnAmount: { fontSize: 15, fontWeight: '700' },
-  tierChip: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginTop: 8,
-  },
-  tierChipText: { fontSize: 12, fontWeight: '600', flex: 1, marginRight: 8 },
-  tierEarn: { fontSize: 12, fontWeight: '700' },
-  splitText: { fontSize: 12, fontWeight: '600', marginTop: 6 },
-  accel: { borderTopWidth: 1, marginTop: 10, paddingTop: 8 },
-  track: { height: 6, borderRadius: 3, overflow: 'hidden', marginTop: 4 },
-  fill: { height: 6, borderRadius: 3 },
+  flex: { flex: 1, minWidth: 0 },
+  heading: { paddingHorizontal: 6, marginBottom: 16 },
+  name: { fontSize: 31, lineHeight: 35, fontWeight: '600', letterSpacing: -1 },
+  about: { fontSize: 14.5, marginTop: 5 },
+  tiles: { flexDirection: 'row', gap: 7, marginTop: 16 },
+  tilesNext: { marginTop: 7 },
+  billed: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14 },
+  billedNote: { flex: 1, color: ON_TONE.soft, fontSize: 13.5, lineHeight: 18 },
+  balance: { fontSize: 26, fontWeight: '700', letterSpacing: -0.6 },
+  worth: { fontSize: 15, fontWeight: '500', letterSpacing: 0 },
+  redeem: { marginTop: 14, marginBottom: 6 },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6 },
+  lineLabel: { flex: 1, fontSize: 14.5 },
+  lineValue: { fontSize: 15, fontWeight: '700' },
+  section: { fontSize: 21, fontWeight: '600', letterSpacing: -0.4, marginTop: 8, marginBottom: 12, paddingHorizontal: 6 },
+  cycles: { flexGrow: 0, marginHorizontal: -14, marginBottom: 14 },
+  chips: { gap: 8, paddingHorizontal: 14 },
+  note: { fontSize: 13.5, lineHeight: 19, marginTop: 6 },
+  compare: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 10 },
+  received: { flex: 1, fontSize: 13.5 },
+  accel: { borderTopWidth: 1, marginTop: 14, paddingTop: 10 },
+  empty: { fontSize: 14.5, textAlign: 'center', paddingVertical: 12 },
+  txns: { paddingVertical: 8 },
+  txn: { paddingVertical: 12 },
+  txnTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  merchant: { fontSize: 15.5, fontWeight: '600' },
+  date: { fontSize: 13, marginTop: 2 },
+  amount: { fontSize: 15.5, fontWeight: '700' },
+  tier: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, paddingHorizontal: 12, minHeight: 36, marginTop: 9 },
+  tierLabel: { flex: 1, fontSize: 13.5, fontWeight: '600' },
+  earned: { fontSize: 13.5, fontWeight: '700' },
+  split: { fontSize: 13, fontWeight: '600', marginTop: 6 },
 });
 
 export default CardDetailScreen;

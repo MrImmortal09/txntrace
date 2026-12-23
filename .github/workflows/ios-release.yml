@@ -340,7 +340,7 @@ jobs:
 
           ---
 
-          ### ⚠️ iPhone Setup Requirement (iOS 16, 17, 18)
+          ### ⚠️ iPhone Setup Requirement (iOS 26 or later)
           To launch installed ad-hoc signed apps on your device:
           1. Go to **Settings > Privacy & Security**.
           2. Scroll down to **Developer Mode** and turn it **ON**.

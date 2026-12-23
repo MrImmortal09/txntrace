@@ -506,7 +506,13 @@ export const daysUntil = (d: Date, today: Date = new Date()): number =>
   Math.trunc((startOfDay(d).getTime() - startOfDay(today).getTime()) / 86400000);
 
 export const dueLabel = (days: number): string =>
-  days < 0 ? `overdue by ${-days}d` : days === 0 ? 'due today' : `due in ${days}d`;
+  days < 0
+    ? `overdue by ${-days} ${days === -1 ? 'day' : 'days'}`
+    : days === 0
+      ? 'due today'
+      : days === 1
+        ? 'due tomorrow'
+        : `due in ${days} days`;
 
 export const formatShortDate = (d: Date): string => d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 

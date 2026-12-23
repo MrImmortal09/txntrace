@@ -1,7 +1,8 @@
 import React, { useRef } from 'react';
-import { View, Text, StyleSheet, Animated, PanResponder } from 'react-native';
+import { View, StyleSheet, Animated, PanResponder } from 'react-native';
 import { useTheme } from '../theme/ThemeProvider';
 import { ROW_SWIPE_THRESHOLD } from '../constants/gestures';
+import { Icon, Text } from './ui';
 
 interface Props {
   onSwipeRight: () => void;
@@ -51,7 +52,8 @@ const SwipeableRow = ({ onSwipeRight, children }: Props) => {
   return (
     <View style={styles.wrapper}>
       <View style={[styles.background, { backgroundColor: colors.accent }]}>
-        <Text style={styles.backgroundText}>✓ Mine</Text>
+        <Icon name="check" color="#FFFFFF" size={20} strokeWidth={2.6} />
+        <Text style={styles.backgroundText}>Mine</Text>
       </View>
       <Animated.View
         style={{ transform: pan.getTranslateTransform(), opacity: rowOpacity }}
@@ -67,10 +69,12 @@ const styles = StyleSheet.create({
   wrapper: { marginBottom: 10 },
   background: {
     ...StyleSheet.absoluteFill,
-    borderRadius: 14,
-    justifyContent: 'center',
+    borderRadius: 22,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     paddingLeft: 20,
-    marginVertical: 2, // matches the visual card spacing better than touching edges
+    margin: 1, // keeps the colour from peeking out around the row's rounded corners
   },
   backgroundText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
 });

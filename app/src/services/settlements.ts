@@ -125,7 +125,7 @@ export const applySettlement = async (
   );
 
   // Identifying this credit as a payment from a known contact *is* reviewing
-  // it — there's nothing left to decide on Daily once it's been applied to
+  // it — there's nothing left to decide in Review once it's been applied to
   // a friend's balance. Every caller (a fresh match, auto-matching on
   // ingestion, and the re-parse tool) goes through here, so fixing it once
   // in this shared spot covers all three instead of needing it at each.

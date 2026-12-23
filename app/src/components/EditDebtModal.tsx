@@ -1,19 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  Modal,
-  TextInput,
-  Alert,
-  ScrollView,
-  KeyboardAvoidingView,
-  Platform,
-} from 'react-native';
+import { Alert, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '../theme/ThemeProvider';
 import { editSplitAmount, deleteSplit, editSettlementAmount, deleteSettlement } from '../services/settlements';
 import { openLocationInGoogleMaps } from '../utils/maps';
+import { formatDayTime } from '../utils/format';
+import { Dialog, Field, Icon, Pill, SheetHead, Text } from './ui';
 
 export interface EditableLedgerEntry {
   kind: 'split' | 'settlement';
@@ -137,29 +128,15 @@ export const EditDebtModal = ({
     );
   };
 
-  const formattedDateTime = (() => {
-    if (!entry.date) return '';
-    try {
-      const cleanDate = entry.date.includes(' ') && !entry.date.includes('T') ? entry.date.replace(' ', 'T') : entry.date;
-      const d = new Date(cleanDate);
-      if (isNaN(d.getTime())) return entry.date;
-      return d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-    } catch {
-      return entry.date;
-    }
-  })();
-
   const isSplit = entry.kind === 'split';
 
-  const handleViewOriginal = () => {
-    if (entry.transactionId && onViewTransaction) {
-      onClose();
-      setTimeout(() => {
-        onViewTransaction(entry.transactionId!);
-      }, 150);
-    } else {
-      Alert.alert('No Transaction', 'No original transaction linked to this entry.');
-    }
+  const canView = !!entry.transactionId && !!onViewTransaction;
+  const viewOriginal = () => {
+    const txnId = entry.transactionId!;
+    onClose();
+    setTimeout(() => {
+      onViewTransaction?.(txnId);
+    }, 150);
   };
 
   const getEntryTitle = () => {
@@ -184,215 +161,76 @@ export const EditDebtModal = ({
   };
 
   return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.overlay}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
-        <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.cardShadow }]}>
-          <View style={styles.header}>
-            <Text style={[styles.title, { color: colors.text }]}>
-              {isSplit ? 'Edit Split / Debt' : 'Edit Payment'}
-            </Text>
-            <TouchableOpacity onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-              <Text style={[styles.closeButton, { color: colors.textSecondary }]}>✕</Text>
-            </TouchableOpacity>
-          </View>
+    <Dialog visible={visible} onClose={onClose}>
+      <SheetHead title={isSplit ? 'Edit what’s owed' : 'Edit payment'} onClose={onClose} />
 
-          <ScrollView style={styles.scrollBody} keyboardShouldPersistTaps="handled">
-            <View style={[styles.infoBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
-              <TouchableOpacity
-                onPress={handleViewOriginal}
-                disabled={!entry.transactionId || !onViewTransaction}
-                activeOpacity={entry.transactionId && onViewTransaction ? 0.6 : 1}
-                style={styles.merchantHeaderTouch}
-              >
-                <View style={styles.merchantHeaderRow}>
-                  <Text style={[styles.merchantName, { color: colors.text, flex: 1 }]}>
-                    {getEntryTitle()}
-                  </Text>
-                  {entry.transactionId && onViewTransaction ? (
-                    <Text style={[styles.viewOriginalLinkText, { color: colors.primary }]}>
-                      View Txn ↗
-                    </Text>
-                  ) : null}
-                </View>
-                {entry.transactionId && onViewTransaction ? (
-                  <Text style={[styles.clickToViewHint, { color: colors.primary }]}>
-                    Tap to view original transaction
-                  </Text>
-                ) : null}
-              </TouchableOpacity>
-              <Text style={[styles.dateTimeText, { color: colors.textSecondary }]}>
-                🕒 {formattedDateTime}
-              </Text>
-
-              {entry.location ? (
-                <TouchableOpacity
-                  style={styles.locationContainer}
-                  onPress={() => openLocationInGoogleMaps(entry.location, entry.latitude, entry.longitude)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.locationText, { color: colors.primary }]}>
-                    📍 {entry.location} <Text style={styles.mapsLink}>(Open Maps ↗)</Text>
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-
-            <View style={styles.fieldSection}>
-              <Text style={[styles.fieldLabel, { color: colors.text }]}>
-                {isSplit ? 'Amount Owed by Friend (₹)' : 'Payment Amount (₹)'}
-              </Text>
-              <TextInput
-                style={[
-                  styles.input,
-                  { backgroundColor: colors.background, borderColor: colors.border, color: colors.text },
-                ]}
-                keyboardType="decimal-pad"
-                value={owedInput}
-                onChangeText={setOwedInput}
-                placeholder="0.00"
-                placeholderTextColor={colors.textSecondary}
-              />
-              {isSplit ? (
-                <Text style={[styles.fieldHint, { color: colors.textSecondary }]}>
-                  Set to 0 to mark this debt as settled.
-                </Text>
-              ) : null}
-            </View>
-
-            <View style={styles.fieldSection}>
-              <Text style={[styles.fieldLabel, { color: colors.text }]}>
-                {isSplit ? 'Original Expense Amount (₹)' : 'Excess Owed to Friend (₹)'}
-              </Text>
-              <TextInput
-                style={[
-                  styles.input,
-                  { backgroundColor: colors.background, borderColor: colors.border, color: colors.text },
-                ]}
-                keyboardType="decimal-pad"
-                value={totalInput}
-                onChangeText={setTotalInput}
-                placeholder="0.00"
-                placeholderTextColor={colors.textSecondary}
-              />
-            </View>
-
+      <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <View style={[styles.about, { backgroundColor: colors.field }]}>
+          <Text style={[styles.entry, { color: colors.text }]}>{getEntryTitle()}</Text>
+          <Text style={[styles.when, { color: colors.textSecondary }]}>{formatDayTime(entry.date)}</Text>
+          {entry.location ? (
             <TouchableOpacity
-              style={[styles.actionBtn, { backgroundColor: colors.primary }]}
-              onPress={handleSave}
-              disabled={saving}
+              style={styles.location}
+              onPress={() => openLocationInGoogleMaps(entry.location, entry.latitude, entry.longitude)}
+              activeOpacity={0.7}
+              hitSlop={{ top: 8, bottom: 8 }}
+              accessibilityRole="link"
+              accessibilityLabel={`${entry.location}. Opens Maps.`}
             >
-              <Text style={styles.actionBtnText}>{saving ? 'Saving…' : 'Save Changes'}</Text>
+              <Icon name="map-pin" color={colors.link} size={15} />
+              <Text style={[styles.locationText, { color: colors.link }]}>{entry.location}</Text>
             </TouchableOpacity>
-
-            {entry.transactionId && onViewTransaction ? (
-              <TouchableOpacity
-                style={[styles.secondaryBtn, { borderColor: colors.border }]}
-                onPress={() => {
-                  const txnId = entry.transactionId!;
-                  onClose();
-                  setTimeout(() => {
-                    onViewTransaction(txnId);
-                  }, 150);
-                }}
-              >
-                <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
-                  View Original Transaction
-                </Text>
-              </TouchableOpacity>
-            ) : null}
-
-            <TouchableOpacity
-              style={[styles.deleteBtn, { borderColor: colors.danger }]}
-              onPress={handleDelete}
-              disabled={saving}
-            >
-              <Text style={[styles.deleteBtnText, { color: colors.danger }]}>
-                Remove this {isSplit ? 'Debt' : 'Entry'}
-              </Text>
-            </TouchableOpacity>
-          </ScrollView>
+          ) : null}
+          {canView ? (
+            <Pill
+              style={styles.view}
+              label="See the transaction"
+              icon="receipt-text"
+              kind="soft"
+              small
+              onPress={viewOriginal}
+            />
+          ) : null}
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+
+        <Field
+          label={isSplit ? `Amount ${contactName} owes (₹)` : 'Payment amount (₹)'}
+          hint={isSplit ? 'Set to 0 to mark this as settled.' : undefined}
+          keyboardType="decimal-pad"
+          value={owedInput}
+          onChangeText={setOwedInput}
+          placeholder="0.00"
+        />
+        <Field
+          label={isSplit ? 'Full expense (₹)' : `Extra you owe back to ${contactName} (₹)`}
+          keyboardType="decimal-pad"
+          value={totalInput}
+          onChangeText={setTotalInput}
+          placeholder="0.00"
+        />
+
+        <Pill label={saving ? 'Saving…' : 'Save changes'} onPress={handleSave} disabled={saving} />
+        <Pill
+          style={styles.remove}
+          label={isSplit ? 'Remove this debt' : 'Remove this payment'}
+          icon="trash-2"
+          kind="danger"
+          onPress={handleDelete}
+          disabled={saving}
+        />
+      </ScrollView>
+    </Dialog>
   );
 };
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.5)' },
-  card: {
-    width: '100%',
-    maxWidth: 420,
-    maxHeight: '85%',
-    borderRadius: 20,
-    padding: 20,
-    elevation: 8,
-    shadowOpacity: 0.2,
-    shadowOffset: { width: 0, height: 4 },
-    shadowRadius: 16,
-  },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  title: { fontSize: 20, fontWeight: '700' },
-  closeButton: { fontSize: 20, fontWeight: '600', padding: 4 },
-  scrollBody: { maxHeight: '90%' },
-  infoBox: {
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 14,
-    marginBottom: 16,
-  },
-  merchantHeaderTouch: {
-    marginBottom: 6,
-  },
-  merchantHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  merchantName: { fontSize: 16, fontWeight: '700' },
-  viewOriginalLinkText: { fontSize: 12, fontWeight: '700', marginLeft: 8 },
-  clickToViewHint: { fontSize: 11, marginTop: 2, fontWeight: '500' },
-  dateTimeText: { fontSize: 13, marginTop: 4 },
-  locationContainer: { marginTop: 8 },
-  locationText: { fontSize: 13, fontWeight: '500' },
-  mapsLink: { fontSize: 12, textDecorationLine: 'underline' },
-  fieldSection: { marginBottom: 16 },
-  fieldLabel: { fontSize: 14, fontWeight: '600', marginBottom: 6 },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
-    fontSize: 16,
-  },
-  fieldHint: { fontSize: 12, marginTop: 4 },
-  actionBtn: {
-    paddingVertical: 13,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  actionBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
-  secondaryBtn: {
-    paddingVertical: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  secondaryBtnText: { fontSize: 14, fontWeight: '600' },
-  deleteBtn: {
-    paddingVertical: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-    marginTop: 4,
-    marginBottom: 8,
-  },
-  deleteBtnText: { fontSize: 14, fontWeight: '600' },
+  about: { borderRadius: 18, padding: 14, marginBottom: 18 },
+  entry: { fontSize: 16, fontWeight: '700', lineHeight: 21 },
+  when: { fontSize: 14, marginTop: 3 },
+  location: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 },
+  locationText: { flexShrink: 1, fontSize: 14, fontWeight: '600' },
+  view: { alignSelf: 'flex-start', marginTop: 12 },
+  remove: { marginTop: 10 },
 });
 
 export default EditDebtModal;

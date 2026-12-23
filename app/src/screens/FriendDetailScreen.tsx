@@ -1,19 +1,35 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, SafeAreaView, Alert } from 'react-native';
-import { useFocusEffect, useRoute } from '@react-navigation/native';
+import { Alert, StyleSheet, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { db } from '../db/schema';
 import { settleDebtToFriend, clearAllDebtsWithContact } from '../services/settlements';
 import TransactionDetailModal, { TransactionRow } from '../components/TransactionDetailModal';
 import AddExpenseModal from '../components/AddExpenseModal';
 import EditDebtModal, { EditableLedgerEntry } from '../components/EditDebtModal';
-import { openLocationInGoogleMaps } from '../utils/maps';
+import {
+  Avatar,
+  CardHead,
+  DotNumber,
+  GlassCard,
+  Icon,
+  IconName,
+  Pill,
+  ScrollScreen,
+  Text,
+  ToneCard,
+  TopBar,
+} from '../components/ui';
 import { useTheme } from '../theme/ThemeProvider';
+import { ON_TONE } from '../theme/colors';
+import { formatDayTime, formatMoney } from '../utils/format';
 
 export type LedgerEntry = EditableLedgerEntry;
 
 const FriendDetailScreen = () => {
   const { colors } = useTheme();
+  const navigation = useNavigation<any>();
   const route = useRoute<any>();
+  const { width } = useWindowDimensions();
   const { contactId, contactName } = route.params;
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [balance, setBalance] = useState(0);
@@ -160,18 +176,6 @@ const FriendDetailScreen = () => {
     }
   };
 
-  const formatDateTime = (dateStr?: string | null) => {
-    if (!dateStr) return '';
-    try {
-      const cleanDate = dateStr.includes(' ') && !dateStr.includes('T') ? dateStr.replace(' ', 'T') : dateStr;
-      const d = new Date(cleanDate);
-      if (isNaN(d.getTime())) return dateStr;
-      return d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-    } catch {
-      return dateStr;
-    }
-  };
-
   const getEntryTitle = (item: LedgerEntry) => {
     if (item.kind === 'settlement') {
       return `${contactName} paid you`;
@@ -199,139 +203,92 @@ const FriendDetailScreen = () => {
       (e.kind === 'settlement' && (e.unappliedAmount ?? 0) > 0)
   );
 
+  const addEntry = (mode: 'paid' | 'received') => {
+    setAddMode(mode);
+    setAddVisible(true);
+  };
+
+  const describe = (item: LedgerEntry): { icon: IconName; status: string; open: boolean } => {
+    if (item.kind === 'split') {
+      return item.settled
+        ? { icon: 'check', status: 'Settled', open: false }
+        : { icon: 'arrow-up-right', status: `${formatMoney(item.amountOwed ?? item.amount)} still owed`, open: true };
+    }
+    return item.unappliedAmount && item.unappliedAmount > 0
+      ? { icon: 'arrow-down-left', status: `You owe ${formatMoney(item.unappliedAmount)} back`, open: true }
+      : { icon: 'arrow-down-left', status: '', open: false };
+  };
+
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
-      <View style={[styles.header, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
-        <View style={styles.headerTop}>
-          <Text style={[styles.name, { color: colors.text }]}>{contactName}</Text>
-          <View style={styles.headerActions}>
-            {balance < 0 && (
-              <TouchableOpacity style={[styles.settleButton, { backgroundColor: colors.success }]} onPress={handleSettleUp}>
-                <Text style={styles.settleButtonText}>Settle Up</Text>
-              </TouchableOpacity>
-            )}
-            {(balance !== 0 || hasOpenDebts) && (
-              <TouchableOpacity
-                style={[styles.clearButton, { borderColor: colors.border }]}
-                onPress={handleClearAllDebts}
-              >
-                <Text style={[styles.clearButtonText, { color: colors.textSecondary }]}>Clear All</Text>
-              </TouchableOpacity>
-            )}
-            <TouchableOpacity
-              style={[styles.addButton, { backgroundColor: colors.primary }]}
-              onPress={() => {
-                setAddMode('paid');
-                setAddVisible(true);
-              }}
-            >
-              <Text style={styles.addButtonText}>+</Text>
-            </TouchableOpacity>
+    <ScrollScreen>
+      <TopBar
+        onBack={() => navigation.goBack()}
+        right={
+          balance !== 0 || hasOpenDebts ? <Pill label="Clear all" kind="soft" small onPress={handleClearAllDebts} /> : undefined
+        }
+      />
+
+      <ToneCard tone={balance > 0 ? 'violet' : balance < 0 ? 'plum' : 'teal'}>
+        <View style={styles.who}>
+          <Avatar name={contactName} size={46} />
+          <View style={styles.flex}>
+            <Text style={styles.name} numberOfLines={2} accessibilityRole="header">{contactName}</Text>
+            <Text style={styles.standing}>{balance > 0 ? 'owes you' : balance < 0 ? 'is owed by you' : 'All settled up'}</Text>
           </View>
         </View>
-        <Text
-          style={[
-            styles.balanceText,
-            balance > 0
-              ? { color: colors.warning }
-              : balance < 0
-              ? { color: colors.danger }
-              : { color: colors.success },
-          ]}
-        >
-          {balance > 0
-            ? `owes you ₹${balance.toFixed(2)}`
-            : balance < 0
-            ? `you owe ₹${Math.abs(balance).toFixed(2)}`
-            : 'settled up'}
-        </Text>
-
-        <View style={styles.recordActionRow}>
-          <TouchableOpacity
-            style={[styles.recordActionBtn, { backgroundColor: colors.background, borderColor: colors.border }]}
-            onPress={() => {
-              setAddMode('paid');
-              setAddVisible(true);
-            }}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.recordActionText, { color: colors.danger }]}>💸 I Paid Them</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.recordActionBtn, { backgroundColor: colors.background, borderColor: colors.border }]}
-            onPress={() => {
-              setAddMode('received');
-              setAddVisible(true);
-            }}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.recordActionText, { color: colors.success }]}>💰 They Paid Me</Text>
-          </TouchableOpacity>
+        {balance !== 0 ? <DotNumber value={formatMoney(balance)} color={ON_TONE.text} maxWidth={width - 72} /> : null}
+        {balance < 0 ? <Pill style={styles.settle} label="Settle up" icon="handshake" kind="onTone" onPress={handleSettleUp} /> : null}
+        <View style={[styles.record, balance < 0 && styles.recordTight]}>
+          <Pill style={styles.recordButton} label="I paid them" kind={balance < 0 ? 'onToneSoft' : 'onTone'} onPress={() => addEntry('paid')} />
+          <Pill
+            style={styles.recordButton}
+            label="They paid me"
+            kind={balance < 0 ? 'onToneSoft' : 'onTone'}
+            onPress={() => addEntry('received')}
+          />
         </View>
-      </View>
+      </ToneCard>
 
-      {entries.length === 0 ? (
-        <View style={styles.center}>
-          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>No history with {contactName} yet.</Text>
-        </View>
-      ) : (
-        <FlatList
-          data={entries}
-          keyExtractor={item => `${item.kind}_${item.id}`}
-          contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => (
+      <GlassCard>
+        <CardHead
+          icon="receipt-text"
+          title="Between you"
+          note={entries.length === 0 ? `Nothing with ${contactName} yet.` : 'Tap one to change or remove it.'}
+        />
+        {entries.map((item, i) => {
+          const { icon, status, open } = describe(item);
+          const received = item.kind === 'settlement';
+          return (
             <TouchableOpacity
-              style={[styles.row, { backgroundColor: colors.surface, shadowColor: colors.cardShadow }]}
+              key={`${item.kind}_${item.id}`}
+              style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: colors.border }]}
               onPress={() => setEditingEntry(item)}
-              activeOpacity={0.8}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel={`${getEntryTitle(item)}, ${formatMoney(item.amount)}, ${formatDayTime(item.date)}. ${status}`}
             >
-              <View style={styles.rowInfo}>
-                <Text style={[styles.rowTitle, { color: colors.text }]}>
-                  {getEntryTitle(item)}
+              <View style={[styles.icon, { backgroundColor: colors.field }]}>
+                <Icon name={icon} color={received ? colors.success : colors.text} size={18} />
+              </View>
+              <View style={styles.flex}>
+                <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>{getEntryTitle(item)}</Text>
+                <Text style={[styles.meta, { color: colors.textSecondary }]} numberOfLines={1}>
+                  {[formatDayTime(item.date), item.location].filter(Boolean).join(' · ')}
                 </Text>
-                <Text style={[styles.rowMeta, { color: colors.textSecondary }]}>
-                  {formatDateTime(item.date)}
-                  {item.kind === 'split' && !item.settled ? ` · ₹${(item.amountOwed ?? item.amount).toFixed(2)} outstanding` : ''}
-                  {item.kind === 'split' && item.settled ? ' · settled' : ''}
-                  {item.kind === 'settlement' && item.unappliedAmount && item.unappliedAmount > 0
-                    ? ` · ₹${item.unappliedAmount.toFixed(2)} remaining (you owe)`
-                    : ''}
-                </Text>
-                {item.location ? (
-                  <TouchableOpacity
-                    style={styles.locationChip}
-                    onPress={(e) => {
-                      e.stopPropagation?.();
-                      openLocationInGoogleMaps(item.location, item.latitude, item.longitude);
-                    }}
-                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                  >
-                    <Text style={[styles.locationChipText, { color: colors.primary }]} numberOfLines={1}>
-                      📍 {item.location} <Text style={styles.mapsLink}>↗</Text>
-                    </Text>
-                  </TouchableOpacity>
+                {status ? (
+                  <Text style={[styles.status, { color: open ? (received ? colors.danger : colors.warning) : colors.textSecondary }]}>
+                    {status}
+                  </Text>
                 ) : null}
               </View>
-
-              <View style={styles.rowRight}>
-                <Text style={[styles.rowAmount, { color: item.kind === 'settlement' ? colors.success : colors.danger }]}>
-                  {item.kind === 'settlement' ? '+' : '-'}₹{item.amount.toFixed(2)}
-                </Text>
-                <TouchableOpacity
-                  style={[styles.rowEditButton, { borderColor: colors.border }]}
-                  onPress={(e) => {
-                    e.stopPropagation?.();
-                    setEditingEntry(item);
-                  }}
-                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                >
-                  <Text style={[styles.rowEditText, { color: colors.primary }]}>Edit</Text>
-                </TouchableOpacity>
-              </View>
+              <Text style={[styles.amount, { color: received ? colors.success : colors.text }]}>
+                {received ? '+' : '−'}
+                {formatMoney(item.amount)}
+              </Text>
             </TouchableOpacity>
-          )}
-        />
-      )}
+          );
+        })}
+      </GlassCard>
 
       <EditDebtModal
         visible={!!editingEntry}
@@ -362,94 +319,25 @@ const FriendDetailScreen = () => {
           loadHistory();
         }}
       />
-    </SafeAreaView>
+    </ScrollScreen>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  header: { padding: 20, borderBottomWidth: 1 },
-  headerTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  name: { fontSize: 24, fontWeight: 'bold' },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  settleButton: {
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-  },
-  settleButtonText: { color: '#fff', fontSize: 13, fontWeight: '700' },
-  clearButton: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  clearButtonText: { fontSize: 12, fontWeight: '600' },
-  addButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addButtonText: { color: '#fff', fontSize: 20, fontWeight: '600', lineHeight: 22 },
-  balanceText: { fontSize: 16, fontWeight: '600', marginTop: 4 },
-  recordActionRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 12,
-  },
-  recordActionBtn: {
-    flex: 1,
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  recordActionText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 30 },
-  emptyText: { fontSize: 15, textAlign: 'center' },
-  listContent: { padding: 16 },
-  row: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 10,
-    elevation: 2,
-    shadowOpacity: 1,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 8,
-  },
-  rowInfo: { flex: 1, marginRight: 12 },
-  rowTitle: { fontSize: 15, fontWeight: '600' },
-  rowMeta: { fontSize: 12, marginTop: 4 },
-  locationChip: {
-    marginTop: 6,
-    alignSelf: 'flex-start',
-  },
-  locationChipText: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  mapsLink: {
-    fontSize: 11,
-  },
-  rowRight: { alignItems: 'flex-end', justifyContent: 'center', gap: 6 },
-  rowAmount: { fontSize: 16, fontWeight: 'bold' },
-  rowEditButton: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
-  },
-  rowEditText: { fontSize: 12, fontWeight: '600' },
+  flex: { flex: 1, minWidth: 0 },
+  who: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18 },
+  name: { color: ON_TONE.text, fontSize: 21, lineHeight: 26, fontWeight: '600', letterSpacing: -0.4 },
+  standing: { color: ON_TONE.soft, fontSize: 15, marginTop: 1 },
+  settle: { marginTop: 18 },
+  record: { flexDirection: 'row', gap: 8, marginTop: 18 },
+  recordTight: { marginTop: 8 },
+  recordButton: { flex: 1, paddingHorizontal: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, minHeight: 64 },
+  icon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  title: { fontSize: 15.5, lineHeight: 20, fontWeight: '600' },
+  meta: { fontSize: 13, marginTop: 2 },
+  status: { fontSize: 13, fontWeight: '600', marginTop: 2 },
+  amount: { fontSize: 15.5, fontWeight: '700' },
 });
 
 export default FriendDetailScreen;

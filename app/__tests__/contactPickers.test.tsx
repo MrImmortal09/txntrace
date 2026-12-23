@@ -49,7 +49,7 @@ afterEach(() => {
   askForContacts.mockReset();
 });
 
-test('the Daily split sheet offers to allow contacts when access was refused', async () => {
+test('the split sheet offers to allow contacts when access was refused', async () => {
   askForContacts.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   await act(async () => {
     renderer = ReactTestRenderer.create(

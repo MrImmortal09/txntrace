@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Linking, Platform, ScrollView, Alert } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Alert, Linking, Platform, StyleSheet, View } from 'react-native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import Contacts from 'react-native-contacts';
 import SharedSMSStore from 'shared-sms-store';
 import { db } from '../db/schema';
@@ -24,57 +24,147 @@ import { hasContactsAccess } from '../services/permissions';
 import { checkForAppUpdate, useUpdateStatus } from '../services/playStoreUpdate';
 import { useTheme } from '../theme/ThemeProvider';
 import { OTPLoginModal } from '../components/OTPLoginModal';
+import SmsAccessBanner from '../components/SmsAccessBanner';
 import { useShowTutorial } from '../components/onboarding/TutorialContext';
 import { useResetApp } from '../components/AppResetContext';
+import { useReviewQueue } from '../services/reviewQueue';
+import { CardHead, GlassCard, Headline, Icon, ListRow, Pill, ScrollScreen, Segmented, Tag, Text, TopBar } from '../components/ui';
 import { APP_NAME, APP_NAME_FULL } from '../constants/appName';
+import { formatDayTime } from '../utils/format';
 
 // The SMS filter extension isn't embedded in the app, so its setup steps stay
 // hidden until it ships again. App Review turns away a build whose instructions
 // point at something it doesn't have.
 const SHOW_SMS_FILTER_SETUP = false;
 
-// Subscribes on its own so download progress doesn't re-render the whole screen
-const UpdateStatusHint = () => {
+const THEMES: { value: 'system' | 'light' | 'dark'; label: string; accessibilityLabel: string }[] = [
+  { value: 'system', label: 'Match phone', accessibilityLabel: 'Match the phone’s light or dark mode' },
+  { value: 'light', label: 'Light', accessibilityLabel: 'Always light' },
+  { value: 'dark', label: 'Dark', accessibilityLabel: 'Always dark' },
+];
+
+const AUTOMATION_STEPS = [
+  'Open Shortcuts and go to the Automation tab.',
+  'Tap +, then Message.',
+  'Leave Sender and Message empty to catch every bank.',
+  'Turn on Run Immediately and turn off Notify When Run.',
+  'Add the action “Save Transaction SMS”.',
+  'Set its Message field to Shortcut Input.',
+  'To save places too, tap the arrow (›) on the action and set Location or Coordinates.',
+];
+
+const FILTER_STEPS = [
+  'Open the Settings app.',
+  'Go to Messages.',
+  'Tap Unknown & Spam.',
+  'Turn on TxnTraceSMSFilter under SMS Filtering.',
+];
+
+const tally = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+const listOf = (parts: string[]) =>
+  parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+
+interface Outcome {
+  ok: boolean;
+  text: string;
+}
+
+/** How the last thing tapped in a card turned out. */
+const OutcomeNote = ({ outcome }: { outcome: Outcome | null }) => {
   const { colors } = useTheme();
+  if (!outcome) return null;
+  const ink = outcome.ok ? colors.success : colors.danger;
+  return (
+    <View style={[styles.outcome, { backgroundColor: ink + '1A' }]} accessibilityLiveRegion="polite">
+      <Icon name={outcome.ok ? 'check' : 'triangle-alert'} color={ink} size={17} strokeWidth={2.4} />
+      <Text style={[styles.outcomeText, { color: colors.text }]}>{outcome.text}</Text>
+    </View>
+  );
+};
+
+const Steps = ({ steps }: { steps: string[] }) => {
+  const { colors } = useTheme();
+  return (
+    <View style={styles.steps}>
+      {steps.map((step, i) => (
+        <View key={step} style={styles.step}>
+          <View style={[styles.stepNumber, { backgroundColor: colors.primary }]}>
+            <Text style={[styles.stepNumberText, { color: colors.onPrimary }]} maxFontSizeMultiplier={1.2}>{i + 1}</Text>
+          </View>
+          <Text style={[styles.stepText, { color: colors.text }]}>{step}</Text>
+        </View>
+      ))}
+    </View>
+  );
+};
+
+// Subscribes on its own so download progress doesn't re-render the whole screen
+const UpdateRow = () => {
   const status = useUpdateStatus();
-  const text =
+  const [checking, setChecking] = useState(false);
+  const note =
     status.phase === 'ready'
-      ? 'Update downloaded. It installs when your phone is idle.'
+      ? 'Downloaded. It installs when your phone is idle.'
       : status.phase === 'downloading'
-        ? `Downloading update${status.percent != null ? ` (${status.percent}%)` : ''}...`
-        : 'Updates download in the background and install when your phone is idle.';
-  return <Text style={[styles.hint, { color: colors.textSecondary }]}>{text}</Text>;
+        ? `Downloading${status.percent != null ? ` (${status.percent}%)` : ''}…`
+        : 'Updates install by themselves when your phone is idle.';
+  const check = async () => {
+    setChecking(true);
+    try {
+      await checkForAppUpdate({ manual: true });
+    } finally {
+      setChecking(false);
+    }
+  };
+  return <ListRow icon="refresh-cw" title="Check for updates" note={note} onPress={check} busy={checking} right={null} divided />;
 };
 
 const SettingsScreen = () => {
   const navigation = useNavigation<any>();
   const { colors, themePreference, setThemePreference } = useTheme();
   const [debugLog, setDebugLog] = useState<string[]>([]);
+  // When the Shortcuts automation last handed over an SMS: 'never', or null
+  // while that isn't known.
+  const [lastRun, setLastRun] = useState<string | null>(null);
+  const [stepsOpen, setStepsOpen] = useState<boolean | null>(null);
+  const [syncStep, setSyncStep] = useState('');
+  const [syncOutcome, setSyncOutcome] = useState<Outcome | null>(null);
+  const [reparseOutcome, setReparseOutcome] = useState<Outcome | null>(null);
   const [reparsing, setReparsing] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [pendingAction, setPendingAction] = useState<'sync' | 'backup' | null>(null);
-  const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
   const showTutorial = useShowTutorial();
   const resetApp = useResetApp();
+  const { refresh: refreshQueue } = useReviewQueue();
 
   useEffect(() => {
     getAuthToken().then(token => setSignedIn(!!token)).catch(() => {});
   }, []);
 
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== 'ios') return;
+      SharedSMSStore.getIngestStats()
+        .then(stats => setLastRun(stats.shortcutLastRun))
+        .catch(() => setLastRun(null));
+    }, [])
+  );
+
   const openPrivacyPolicy = () => {
     Linking.openURL(PRIVACY_POLICY_URL).catch(() => {
-      log(`Could not open the privacy policy. It's at ${PRIVACY_POLICY_URL}`);
+      Alert.alert('Could not open the privacy policy', `It’s at ${PRIVACY_POLICY_URL}`);
     });
   };
 
   const openShortcuts = () => {
     Linking.openURL('shortcuts://').catch(() => {
-      log('Could not open Shortcuts app — open it manually from your home screen.');
+      Alert.alert('Could not open Shortcuts', 'Open it from your Home Screen instead.');
     });
   };
 
@@ -113,7 +203,7 @@ const SettingsScreen = () => {
         log(`Pending from Extension: ${stats.pendingFromExtension}`);
         log(`Inbox file exists: ${stats.inboxExists ? 'yes ✅' : 'no'}`);
         if (stats.shortcutLastRun === 'never') {
-          log('→ Automation has never fired. Check the Shortcuts setup above.');
+          log('→ Automation has never fired. Check the steps under Bank messages.');
         }
       } catch (e: any) {
         log(`getIngestStats FAILED: ${e.message}`);
@@ -159,12 +249,17 @@ const SettingsScreen = () => {
       return;
     }
     
+    // Each step shows on the row and in the log, so a sync that stalls shows where.
+    const step = (text: string) => {
+      setSyncStep(`${text}…`);
+      log(`Sync: ${text.toLowerCase()}…`);
+    };
     setSyncing(true);
+    setSyncOutcome(null);
     try {
-      // A line per step, so a sync that stalls shows where.
-      log('Sync: pulling transactions…');
+      step('Getting transactions');
       const { imported } = await syncFromServer();
-      log('Sync: pulling cards…');
+      step('Getting cards');
       const { count } = await syncCardsFromServer();
 
       // Contacts only push one way (phone -> server), and only if contacts
@@ -174,7 +269,7 @@ const SettingsScreen = () => {
       let contactsMsg = '';
       try {
         if (await hasContactsAccess()) {
-          log('Sync: pushing contacts…');
+          step('Sending contact names');
           // Only names go up; getAll() would also save every contact's photo to disk.
           const all = await Contacts.getAllWithoutPhotos();
           const payload = all.map(c => ({
@@ -191,10 +286,10 @@ const SettingsScreen = () => {
       // Pushed up before pulling down, so the web's Friends page reflects
       // splits/settlements from SMS-matching and the app's own manual-
       // expense flow, not just whatever was created directly on the web.
-      log('Sync: pushing splits and settlements…');
+      step('Sending splits and payments');
       const { count: splitsPushed } = await syncSplitsToServer();
       const { count: settlementsPushed } = await syncSettlementsToServer();
-      log('Sync: pulling splits and settlements…');
+      step('Getting splits and payments');
       const { imported: splitsImported } = await syncSplitsFromServer();
       const { imported: settlementsImported } = await syncSettlementsFromServer();
       log(
@@ -202,35 +297,54 @@ const SettingsScreen = () => {
           `${splitsImported} new split(s), ${settlementsImported} new settlement(s), ` +
           `${splitsPushed} split(s) + ${settlementsPushed} settlement(s) pushed.`
       );
+      setSyncOutcome({
+        ok: true,
+        text:
+          `In step with the web. New here: ${listOf([
+            tally(imported, 'transaction'),
+            tally(splitsImported, 'split'),
+            tally(settlementsImported, 'payment'),
+          ])}. ` + `Sent: ${listOf([tally(splitsPushed, 'split'), tally(settlementsPushed, 'payment')])}.`,
+      });
     } catch (e: any) {
       log(`Sync FAILED ❌: ${e.message}`);
+      setSyncOutcome({ ok: false, text: `Sync didn’t finish. ${e.message || ''}`.trim() });
     } finally {
       setSyncing(false);
+      refreshQueue();
     }
   };
 
   const executePullServer = async () => {
     setRestoring(true);
+    setSyncOutcome(null);
     try {
       const res = await restoreFromServer();
-      Alert.alert(
-        'Server Data Restored',
-        `Successfully pulled server data:\n• ${res.transactions} transaction(s)\n• ${res.splits} split(s)\n• ${res.settlements} settlement(s)\n• ${res.cards} card(s)`,
-      );
+      setSyncOutcome({
+        ok: true,
+        text: `Restored from the server: ${listOf([
+          tally(res.transactions, 'transaction'),
+          tally(res.splits, 'split'),
+          tally(res.settlements, 'payment'),
+          tally(res.cards, 'card'),
+        ])}.`,
+      });
       log(
         `Server data pulled ✅ — ${res.transactions} txn(s), ${res.splits} split(s), ` +
           `${res.settlements} settlement(s), ${res.cards} card(s)`
       );
     } catch (e: any) {
-      Alert.alert('Pull Failed', e.message || 'Failed to pull server data.');
+      setSyncOutcome({ ok: false, text: `Restore didn’t finish. ${e.message || ''}`.trim() });
       log(`Pull server FAILED ❌: ${e.message}`);
     } finally {
       setRestoring(false);
+      refreshQueue();
     }
   };
 
   const executeBackupToServer = async (isOverwrite = true) => {
     setBackingUp(true);
+    setSyncOutcome(null);
     try {
       let contactsPayload: { id: string; name: string }[] = [];
       try {
@@ -250,16 +364,21 @@ const SettingsScreen = () => {
         contacts: contactsPayload,
       });
 
-      Alert.alert(
-        'Backup Successful',
-        `Local data backed up to server:\n• ${res.transactions} transaction(s)\n• ${res.splits} split(s)\n• ${res.settlements} settlement(s)\n• ${res.cards} card(s)`,
-      );
+      setSyncOutcome({
+        ok: true,
+        text: `Backed up ${listOf([
+          tally(res.transactions, 'transaction'),
+          tally(res.splits, 'split'),
+          tally(res.settlements, 'payment'),
+          tally(res.cards, 'card'),
+        ])}.`,
+      });
       log(
         `Backup to server ✅ — ${res.transactions} transaction(s), ${res.splits} split(s), ` +
           `${res.settlements} settlement(s), ${res.cards} card(s)`
       );
     } catch (e: any) {
-      Alert.alert('Backup Failed', e.message || 'Failed to backup to server.');
+      setSyncOutcome({ ok: false, text: `Backup didn’t finish. ${e.message || ''}`.trim() });
       log(`Backup FAILED ❌: ${e.message}`);
     } finally {
       setBackingUp(false);
@@ -280,15 +399,19 @@ const SettingsScreen = () => {
       if (status.exists) {
         setBackingUp(false);
         Alert.alert(
-          'Server Data Found',
-          `Existing data was found on the server (${status.transactionCount} transaction(s), ${status.splitCount} split(s), ${status.settlementCount} settlement(s)).\n\nDo you want to keep the server data or overwrite it with your local data?`,
+          'There’s already a backup',
+          `The server has ${listOf([
+            tally(status.transactionCount, 'transaction'),
+            tally(status.splitCount, 'split'),
+            tally(status.settlementCount, 'payment'),
+          ])}.\n\nBring that to this phone, or replace it with what’s on this phone?`,
           [
             {
-              text: 'Keep Server Data',
+              text: 'Restore to This Phone',
               onPress: () => executePullServer(),
             },
             {
-              text: 'Overwrite with Local',
+              text: 'Replace the Backup',
               style: 'destructive',
               onPress: () => executeBackupToServer(true),
             },
@@ -305,7 +428,7 @@ const SettingsScreen = () => {
       }
     } catch (e: any) {
       setBackingUp(false);
-      Alert.alert('Backup Error', e.message || 'Could not verify server backup status.');
+      setSyncOutcome({ ok: false, text: `Could not check the server for an earlier backup. ${e.message || ''}`.trim() });
       log(`Backup check FAILED ❌: ${e.message}`);
     }
   };
@@ -358,7 +481,7 @@ const SettingsScreen = () => {
       'Delete account?',
       'Your account and everything stored on the server for it will be deleted: transactions with their SMS text, ' +
         'cards, contact names, splits and settlements. You’ll be signed out here and on the website.\n\n' +
-        'Data on this phone stays. To remove it too, use Reset App. This can’t be undone.',
+        'Data on this phone stays. To remove it too, use Reset app. This can’t be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete Account', style: 'destructive', onPress: deleteAccount },
@@ -368,184 +491,199 @@ const SettingsScreen = () => {
 
   const runReparse = async () => {
     setReparsing(true);
+    setReparseOutcome(null);
     log('--- Re-parsing stored messages ---');
     try {
       const { updated, matched } = await reparseStoredMessages();
       log(`Done ✅ — ${updated} transaction(s) corrected, ${matched} newly matched to a friend.`);
+      setReparseOutcome({
+        ok: true,
+        text:
+          updated || matched
+            ? `${listOf([
+                ...(updated ? [`${tally(updated, 'transaction')} corrected`] : []),
+                ...(matched ? [`${matched} matched to a friend`] : []),
+              ])}.`
+            : 'Everything was already right.',
+      });
     } catch (e: any) {
       log(`Re-parse FAILED ❌: ${e.message}`);
+      setReparseOutcome({ ok: false, text: `That didn’t finish. ${e.message || ''}`.trim() });
     } finally {
       setReparsing(false);
+      refreshQueue();
     }
   };
 
+  const isIOS = Platform.OS === 'ios';
+  const busy = backingUp || restoring || syncing || deletingAccount;
+  const notSetUp = lastRun === 'never';
+  // Open on their own until the automation has run once.
+  const showSteps = stepsOpen ?? notSetUp;
+
   return (
-    <ScrollView style={[styles.container, { backgroundColor: colors.background }]} contentContainerStyle={styles.contentContainer}>
-      <Text style={[styles.title, { color: colors.text }]}>Settings</Text>
+    <>
+      <ScrollScreen>
+        <TopBar onBack={() => navigation.goBack()} />
+        <Headline title="Settings" remark={isIOS && notSetUp ? 'One thing left to set up.' : undefined} />
 
-      <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.cardShadow }]}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Appearance</Text>
-        <Text style={[styles.hint, { color: colors.textSecondary }]}>Choose your preferred app theme</Text>
-        <View style={styles.themeSelectorRow}>
-          <TouchableOpacity
-            style={[styles.themeOption, themePreference === 'system' && { backgroundColor: colors.primary, borderColor: colors.primary }]}
-            onPress={() => setThemePreference('system')}
-          >
-            <Text style={[styles.themeOptionText, themePreference === 'system' ? { color: '#fff' } : { color: colors.text }]}>System</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.themeOption, themePreference === 'light' && { backgroundColor: colors.primary, borderColor: colors.primary }]}
-            onPress={() => setThemePreference('light')}
-          >
-            <Text style={[styles.themeOptionText, themePreference === 'light' ? { color: '#fff' } : { color: colors.text }]}>Light</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.themeOption, themePreference === 'dark' && { backgroundColor: colors.primary, borderColor: colors.primary }]}
-            onPress={() => setThemePreference('dark')}
-          >
-            <Text style={[styles.themeOptionText, themePreference === 'dark' ? { color: '#fff' } : { color: colors.text }]}>Dark</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
+        <SmsAccessBanner />
 
-      <View style={[styles.card, styles.cardSpacing, { backgroundColor: colors.surface, shadowColor: colors.cardShadow }]}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Help</Text>
-        <Text style={[styles.hint, { color: colors.textSecondary }]}>
-          A quick tour of every tab, including how swiping works
-        </Text>
-        <TouchableOpacity
-          style={[styles.button, styles.buttonSecondary, { borderColor: colors.border }]}
-          onPress={showTutorial}
-        >
-          <Text style={[styles.buttonSecondaryText, { color: colors.text }]}>Show App Tutorial</Text>
-        </TouchableOpacity>
-      </View>
+        <GlassCard>
+          <CardHead
+            icon="message-square-text"
+            title="Bank messages"
+            note={
+              !isIOS
+                ? `${APP_NAME} reads bank SMS as they arrive.`
+                : notSetUp
+                  ? `iOS doesn’t let apps read messages, so a one-time automation in Shortcuts hands each bank SMS to ${APP_NAME_FULL}. It runs in the background and nothing opens.`
+                  : lastRun
+                    ? `Last SMS handed over: ${formatDayTime(lastRun)}`
+                    : 'A Shortcuts automation hands each bank SMS over in the background.'
+            }
+            right={
+              isIOS && lastRun ? <Tag kind={notSetUp ? 'peach' : 'lime'} label={notSetUp ? 'Not set up' : 'Set up'} /> : undefined
+            }
+          />
+          {isIOS ? (
+            <>
+              {showSteps ? (
+                <View style={[styles.setup, { backgroundColor: colors.field }]}>
+                  <Steps steps={AUTOMATION_STEPS} />
+                  <Text style={[styles.setupNote, { color: colors.textSecondary }]}>
+                    Only messages that arrive after this are picked up. There’s no way to bring in older ones.
+                  </Text>
+                  <Pill label="Open Shortcuts" trailing="arrow-up-right" onPress={openShortcuts} />
+                </View>
+              ) : null}
+              <ListRow
+                icon="smartphone"
+                title={showSteps ? 'Hide the setup steps' : 'Show the setup steps'}
+                onPress={() => setStepsOpen(!showSteps)}
+                right={<Icon name={showSteps ? 'x' : 'chevron-down'} color={colors.textSecondary} size={18} />}
+              />
+              {SHOW_SMS_FILTER_SETUP ? (
+                <View style={[styles.setup, { backgroundColor: colors.field }]}>
+                  <Text style={[styles.setupTitle, { color: colors.text }]}>Message filter (backup)</Text>
+                  <Text style={[styles.setupNote, { color: colors.textSecondary }]}>
+                    Optional. The filter sits in the message delivery path, so it misses less than an automation.
+                  </Text>
+                  <Steps steps={FILTER_STEPS} />
+                  <Pill label="Open Messages settings" kind="soft" onPress={openMessagesSettings} />
+                </View>
+              ) : null}
+            </>
+          ) : null}
+          <ListRow
+            icon="mail"
+            title="Message log"
+            note="Every bank SMS seen, and whether it could be read"
+            onPress={() => navigation.navigate('Logs')}
+            divided={isIOS}
+          />
+          <ListRow
+            icon="refresh-cw"
+            title="Read saved messages again"
+            note={reparsing ? 'Reading…' : 'Corrects old entries after an update'}
+            onPress={runReparse}
+            right={null}
+            busy={reparsing}
+            divided
+          />
+          <OutcomeNote outcome={reparseOutcome} />
+        </GlassCard>
 
-      <View style={[styles.card, styles.cardSpacing, { backgroundColor: colors.surface, shadowColor: colors.cardShadow }]}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Credit Cards</Text>
-        <Text style={[styles.hint, { color: colors.textSecondary }]}>
-          What's due on each card, and whether you got the cashback or points you should have
-        </Text>
-        <TouchableOpacity style={[styles.button, { backgroundColor: colors.primary }]} onPress={() => navigation.navigate('Cards')}>
-          <Text style={styles.buttonText}>Cards, Dues & Rewards</Text>
-        </TouchableOpacity>
-      </View>
+        <GlassCard>
+          <CardHead
+            icon="cloud"
+            title="Backup and sync"
+            note="Optional. Your messages and spends stay on this phone until you use one of these."
+          />
+          <ListRow
+            icon="shield-check"
+            title="Back up"
+            note={restoring ? 'Restoring…' : backingUp ? 'Backing up…' : 'Save a copy on the server, or restore one'}
+            onPress={handleBackup}
+            right={null}
+            busy={backingUp || restoring}
+            disabled={busy}
+          />
+          <ListRow
+            icon="link"
+            title="Sync with the web app"
+            note={syncing ? syncStep : 'Brings statements, cards and splits into step'}
+            onPress={handleSync}
+            right={null}
+            busy={syncing}
+            disabled={busy}
+            divided
+          />
+          {signedIn ? (
+            <ListRow
+              icon="trash-2"
+              title="Delete account"
+              note={deletingAccount ? 'Deleting…' : 'Removes everything on the server'}
+              onPress={confirmDeleteAccount}
+              right={null}
+              busy={deletingAccount}
+              disabled={busy}
+              danger
+              divided
+            />
+          ) : null}
+          <OutcomeNote outcome={syncOutcome} />
+        </GlassCard>
 
-      {Platform.OS === 'ios' && (
-        <>
-          <View style={[styles.card, styles.cardSpacing, { backgroundColor: colors.surface, shadowColor: colors.cardShadow }]}>
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>Shortcuts automation</Text>
-            <Text style={[styles.hint, { color: colors.textSecondary }]}>The main way {APP_NAME} sees your bank SMS</Text>
-            <Text style={[styles.description, { color: colors.textSecondary }]}>
-              iOS has no API for reading messages directly, so you hand them to {APP_NAME_FULL} with a
-              one-time automation. It runs in the background and nothing opens. Messages
-              stay on this phone unless you turn on Cloud Backup & Sync.
-            </Text>
+        <GlassCard>
+          <CardHead icon="sun-moon" title="Appearance" />
+          <Segmented options={THEMES} value={themePreference} onChange={setThemePreference} />
+        </GlassCard>
 
-            <View style={[styles.instructions, { backgroundColor: colors.background, borderColor: colors.border }]}>
-              <Text style={[styles.instructionsText, { color: colors.textSecondary }]}>
-                1. Open Shortcuts → Automation tab{'\n'}
-                2. Tap + → Message{'\n'}
-                3. Leave Sender and Message empty to catch every bank{'\n'}
-                4. Turn on Run Immediately, turn off Notify When Run{'\n'}
-                5. Add action “Save Transaction SMS”{'\n'}
-                6. Set its Message field to Shortcut Input{'\n'}
-                7. (Optional) Location: tap action disclosure arrow (›) to set Location or Coordinates
-              </Text>
+        <GlassCard>
+          <CardHead icon="book-open" title="Help" />
+          <ListRow icon="lightbulb" title="Take the tour again" note="What each tab is for, with swipes to try" onPress={showTutorial} />
+          <ListRow
+            icon="lock"
+            title="Privacy policy"
+            note="What’s kept on this phone, and what goes to the server"
+            onPress={openPrivacyPolicy}
+            right={<Icon name="arrow-up-right" color={colors.textSecondary} size={18} />}
+            divided
+          />
+          {Platform.OS === 'android' ? <UpdateRow /> : null}
+        </GlassCard>
+
+        <GlassCard>
+          <CardHead icon="bug" title="Troubleshooting" />
+          <ListRow
+            icon="gauge"
+            title="Run diagnostics"
+            note="Try this if a bank SMS didn’t show up"
+            onPress={runDiagnostics}
+            right={null}
+          />
+          {debugLog.length > 0 ? (
+            <View style={[styles.logBox, { backgroundColor: colors.field }]}>
+              {debugLog.map((line, i) => (
+                <Text key={i} style={[styles.logLine, { color: colors.textSecondary }]}>{line}</Text>
+              ))}
             </View>
+          ) : null}
+          <ListRow
+            icon="rotate-ccw"
+            title="Reset app"
+            note="Deletes everything on this phone"
+            onPress={confirmResetApp}
+            right={null}
+            danger
+            divided
+          />
+        </GlassCard>
+      </ScrollScreen>
 
-            <View style={[styles.callout, { backgroundColor: colors.background, borderLeftColor: colors.danger }]}>
-              <Text style={[styles.calloutText, { color: colors.textSecondary }]}>
-                Only messages received after setup are captured — there is no way to
-                import your SMS history.
-              </Text>
-            </View>
-
-            <TouchableOpacity style={[styles.button, { backgroundColor: colors.primary }]} onPress={openShortcuts}>
-              <Text style={styles.buttonText}>Open Shortcuts</Text>
-            </TouchableOpacity>
-          </View>
-
-          {SHOW_SMS_FILTER_SETUP && (
-            <View style={[styles.card, styles.cardSpacing, { backgroundColor: colors.surface, shadowColor: colors.cardShadow }]}>
-              <Text style={[styles.sectionTitle, { color: colors.text }]}>Message filter (backup)</Text>
-              <Text style={[styles.hint, { color: colors.textSecondary }]}>Optional — kept for the upcoming server-side path</Text>
-              <Text style={[styles.description, { color: colors.textSecondary }]}>
-                The filter extension sits in the message delivery path, so it misses less
-                than an automation.
-              </Text>
-
-              <View style={[styles.instructions, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                <Text style={[styles.instructionsText, { color: colors.textSecondary }]}>
-                  1. Open the Settings app{'\n'}
-                  2. Go to Messages{'\n'}
-                  3. Tap on Unknown & Spam{'\n'}
-                  4. Enable TxnTraceSMSFilter under SMS Filtering
-                </Text>
-              </View>
-
-              <TouchableOpacity
-                style={[styles.button, styles.buttonSecondary, { borderColor: colors.border }]}
-                onPress={openMessagesSettings}
-              >
-                <Text style={[styles.buttonSecondaryText, { color: colors.text }]}>Open Messages Settings</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </>
-      )}
-
-
-
-      <View style={[styles.card, styles.cardSpacing, { backgroundColor: colors.surface, shadowColor: colors.cardShadow }]}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Cloud Backup & Sync</Text>
-        <Text style={[styles.hint, { color: colors.textSecondary }]}>
-          Backup all your local transactions and activity to the server, or pull existing server data. Also syncs statements and splits with the web app.
-        </Text>
-        <TouchableOpacity
-          style={[styles.button, { backgroundColor: colors.primary }]}
-          onPress={handleBackup}
-          disabled={backingUp || restoring || syncing || deletingAccount}
-        >
-          <Text style={styles.buttonText}>
-            {restoring ? 'Restoring…' : backingUp ? 'Backing up…' : 'Backup to Server'}
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.button, styles.buttonSecondary, { borderColor: colors.border, marginTop: 10 }]}
-          onPress={handleSync}
-          disabled={backingUp || restoring || syncing || deletingAccount}
-        >
-          <Text style={[styles.buttonSecondaryText, { color: colors.text }]}>{syncing ? 'Syncing…' : 'Sync with Web'}</Text>
-        </TouchableOpacity>
-        {signedIn && (
-          <TouchableOpacity
-            style={[styles.button, styles.buttonSecondary, { borderColor: colors.danger, marginTop: 10 }]}
-            onPress={confirmDeleteAccount}
-            disabled={backingUp || restoring || syncing || deletingAccount}
-          >
-            <Text style={[styles.buttonSecondaryText, { color: colors.danger }]}>
-              {deletingAccount ? 'Deleting…' : 'Delete Account'}
-            </Text>
-          </TouchableOpacity>
-        )}
-      </View>
-
-      <View style={[styles.card, styles.cardSpacing, { backgroundColor: colors.surface, shadowColor: colors.cardShadow }]}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Privacy</Text>
-        <Text style={[styles.hint, { color: colors.textSecondary }]}>
-          What {APP_NAME} keeps on your phone, what it stores on the server once you sign in, and how to delete it
-        </Text>
-        <TouchableOpacity
-          style={[styles.button, styles.buttonSecondary, { borderColor: colors.border }]}
-          onPress={openPrivacyPolicy}
-        >
-          <Text style={[styles.buttonSecondaryText, { color: colors.text }]}>Privacy Policy</Text>
-        </TouchableOpacity>
-      </View>
-
-      <OTPLoginModal 
-        visible={showLoginModal} 
+      <OTPLoginModal
+        visible={showLoginModal}
         onClose={() => {
           setShowLoginModal(false);
           setPendingAction(null);
@@ -562,193 +700,23 @@ const SettingsScreen = () => {
           }
         }}
       />
-
-      {Platform.OS === 'android' && (
-        <View style={[styles.card, styles.cardSpacing, { backgroundColor: colors.surface, shadowColor: colors.cardShadow }]}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>App Updates</Text>
-          <UpdateStatusHint />
-          <TouchableOpacity
-            style={[
-              styles.button,
-              styles.buttonSecondary,
-              { borderColor: colors.border, opacity: checkingUpdates ? 0.6 : 1 },
-            ]}
-            disabled={checkingUpdates}
-            onPress={async () => {
-              setCheckingUpdates(true);
-              try {
-                await checkForAppUpdate({ manual: true });
-              } finally {
-                setCheckingUpdates(false);
-              }
-            }}
-          >
-            <Text style={[styles.buttonSecondaryText, { color: colors.text }]}>
-              {checkingUpdates ? 'Checking for Updates...' : 'Check for Play Store Updates'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      <View style={[styles.card, styles.cardSpacing, { backgroundColor: colors.surface, shadowColor: colors.cardShadow }]}>
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Diagnostics</Text>
-        <Text style={[styles.hint, { color: colors.textSecondary }]}>Tap after receiving a bank SMS to debug the pipeline</Text>
-
-        <TouchableOpacity
-          style={[styles.button, styles.buttonSecondary, styles.buttonSpacing, { borderColor: colors.border }]}
-          onPress={runDiagnostics}
-        >
-          <Text style={[styles.buttonSecondaryText, { color: colors.text }]}>Run Diagnostics</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.button, styles.buttonSecondary, styles.buttonSpacing, { borderColor: colors.border }]}
-          onPress={() => navigation.navigate('Logs')}
-        >
-          <Text style={[styles.buttonSecondaryText, { color: colors.text }]}>View SMS Logs</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.button, styles.buttonSecondary, styles.buttonSpacing, { borderColor: colors.border }]}
-          onPress={runReparse}
-          disabled={reparsing}
-        >
-          <Text style={[styles.buttonSecondaryText, { color: colors.text }]}>
-            {reparsing ? 'Re-parsing…' : 'Re-parse Stored Messages'}
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.button, styles.buttonSecondary, { borderColor: colors.danger }]}
-          onPress={confirmResetApp}
-        >
-          <Text style={[styles.buttonSecondaryText, { color: colors.danger }]}>Reset App</Text>
-        </TouchableOpacity>
-
-        {debugLog.length > 0 && (
-          <View style={[styles.logBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
-            {debugLog.map((line, i) => (
-              <Text key={i} style={[styles.logLine, { color: colors.textSecondary }]}>{line}</Text>
-            ))}
-          </View>
-        )}
-      </View>
-    </ScrollView>
+    </>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  contentContainer: {
-    padding: 16,
-    paddingBottom: 40,
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: '700',
-    marginBottom: 20,
-  },
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: '600',
-    marginBottom: 4,
-  },
-  hint: {
-    fontSize: 13,
-    marginBottom: 14,
-  },
-  callout: {
-    borderLeftWidth: 3,
-    padding: 10,
-    borderRadius: 6,
-    marginBottom: 16,
-  },
-  calloutText: {
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  card: {
-    borderRadius: 14,
-    padding: 18,
-    shadowOpacity: 1,
-    shadowRadius: 10,
-    shadowOffset: { height: 4, width: 0 },
-    elevation: 2,
-  },
-  cardSpacing: {
-    marginTop: 16,
-  },
-  description: {
-    fontSize: 15,
-    lineHeight: 21,
-    marginBottom: 16,
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
-    fontSize: 15,
-    marginBottom: 12,
-  },
-  instructions: {
-    borderRadius: 10,
-    borderWidth: 1,
-    padding: 12,
-    marginBottom: 12,
-  },
-  instructionsText: {
-    fontSize: 14,
-    lineHeight: 23,
-  },
-  button: {
-    paddingVertical: 13,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  buttonSpacing: {
-    marginBottom: 10,
-  },
-  buttonSecondary: {
-    backgroundColor: 'transparent',
-    borderWidth: 1,
-  },
-  buttonText: {
-    color: '#fff',
-    fontWeight: '600',
-    fontSize: 15,
-  },
-  buttonSecondaryText: {
-    fontWeight: '600',
-    fontSize: 15,
-  },
-  logBox: {
-    marginTop: 14,
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
-  },
-  logLine: {
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    fontSize: 11,
-    lineHeight: 17,
-  },
-  themeSelectorRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 8,
-  },
-  themeOption: {
-    flex: 1,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: '#ccc',
-    borderRadius: 8,
-    alignItems: 'center',
-    marginHorizontal: 4,
-  },
-  themeOptionText: {
-    fontSize: 14,
-    fontWeight: '600',
-  }
+  setup: { borderRadius: 20, padding: 14, marginBottom: 6 },
+  setupTitle: { fontSize: 15.5, fontWeight: '600', marginBottom: 4 },
+  setupNote: { fontSize: 13.5, lineHeight: 19, marginBottom: 14 },
+  steps: { gap: 11, marginBottom: 14 },
+  step: { flexDirection: 'row', gap: 11 },
+  stepNumber: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  stepNumberText: { fontSize: 13, fontWeight: '700' },
+  stepText: { flex: 1, fontSize: 15, lineHeight: 21, paddingTop: 1 },
+  outcome: { flexDirection: 'row', gap: 10, borderRadius: 16, padding: 12, marginTop: 6 },
+  outcomeText: { flex: 1, fontSize: 14, lineHeight: 19 },
+  logBox: { borderRadius: 16, padding: 12, marginBottom: 10 },
+  logLine: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 11, lineHeight: 17 },
 });
 
 export default SettingsScreen;

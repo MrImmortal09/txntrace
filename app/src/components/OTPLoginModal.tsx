@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Modal, ActivityIndicator, Linking } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 import { getServerUrl, setAuthToken, PRIVACY_POLICY_URL } from '../services/webSync';
 import { useTheme } from '../theme/ThemeProvider';
 import { APP_NAME } from '../constants/appName';
+import { Dialog, Field, Pill, SheetHead, Text } from './ui';
 
 interface Props {
   visible: boolean;
@@ -20,7 +21,7 @@ export const OTPLoginModal = ({ visible, onClose, onSuccess }: Props) => {
 
   const requestOtp = async () => {
     if (phone.length !== 10) {
-      setError('Please enter a valid 10-digit number');
+      setError('Enter a 10-digit mobile number');
       return;
     }
     setLoading(true);
@@ -46,7 +47,7 @@ export const OTPLoginModal = ({ visible, onClose, onSuccess }: Props) => {
 
   const verifyOtp = async () => {
     if (otp.length < 5) {
-      setError('Please enter the OTP');
+      setError('Enter the code from WhatsApp');
       return;
     }
     setLoading(true);
@@ -81,149 +82,81 @@ export const OTPLoginModal = ({ visible, onClose, onSuccess }: Props) => {
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent>
-      <View style={styles.overlay}>
-        <View style={[styles.card, { backgroundColor: colors.surface }]}>
-          <Text style={[styles.title, { color: colors.text }]}>
-            {step === 'phone' ? 'Login' : 'Verify OTP'}
+    <Dialog visible={visible} onClose={() => !loading && cancel()}>
+      <SheetHead
+        title={step === 'phone' ? 'Sign in' : 'Enter the code'}
+        note={
+          step === 'phone'
+            ? 'With your mobile number, to back up and sync with the web.'
+            : `Sent on WhatsApp to ${phone}.`
+        }
+        onClose={() => !loading && cancel()}
+        closeLabel="Cancel"
+      />
+
+      {step === 'phone' ? (
+        <Field
+          key="phone"
+          label="Mobile number"
+          placeholder="10 digits"
+          keyboardType="number-pad"
+          textContentType="telephoneNumber"
+          maxLength={10}
+          value={phone}
+          onChangeText={t => {
+            setPhone(t);
+            setError('');
+          }}
+        />
+      ) : (
+        <Field
+          key="otp"
+          label="Code"
+          placeholder="6 digits"
+          keyboardType="number-pad"
+          textContentType="oneTimeCode"
+          autoFocus
+          maxLength={6}
+          value={otp}
+          onChangeText={t => {
+            setOtp(t);
+            setError('');
+          }}
+        />
+      )}
+
+      {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
+
+      {step === 'phone' ? (
+        <Text style={[styles.notice, { color: colors.textSecondary }]}>
+          Once you sign in, what you back up or sync is stored on the {APP_NAME} server. You can delete it any time with
+          Delete account in Settings.{' '}
+          <Text
+            style={{ color: colors.link }}
+            accessibilityRole="link"
+            onPress={() => Linking.openURL(PRIVACY_POLICY_URL).catch(() => {})}
+          >
+            Privacy policy
           </Text>
-          
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            {step === 'phone' 
-              ? 'Enter your mobile number to sync with the web dashboard.' 
-              : `Enter the OTP sent via WhatsApp to ${phone}`}
-          </Text>
+        </Text>
+      ) : null}
 
-          {step === 'phone' ? (
-            <Text style={[styles.notice, { color: colors.textSecondary }]}>
-              Once you sign in, what you back up or sync is stored on the {APP_NAME} server. You can delete it
-              any time with Delete Account in Settings.{' '}
-              <Text
-                style={{ color: colors.primary }}
-                onPress={() => Linking.openURL(PRIVACY_POLICY_URL).catch(() => {})}
-              >
-                Privacy Policy
-              </Text>
-            </Text>
-          ) : null}
-
-          {error ? <Text style={styles.error}>{error}</Text> : null}
-
-          {step === 'phone' ? (
-            <TextInput
-              style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
-              placeholder="10-digit Mobile Number"
-              placeholderTextColor={colors.textSecondary}
-              keyboardType="number-pad"
-              maxLength={10}
-              value={phone}
-              onChangeText={(t) => { setPhone(t); setError(''); }}
-            />
-          ) : (
-            <TextInput
-              style={[styles.input, { backgroundColor: colors.background, color: colors.text, borderColor: colors.border }]}
-              placeholder="OTP"
-              placeholderTextColor={colors.textSecondary}
-              keyboardType="number-pad"
-              maxLength={6}
-              value={otp}
-              onChangeText={(t) => { setOtp(t); setError(''); }}
-            />
-          )}
-
-          <View style={styles.actions}>
-            <TouchableOpacity style={styles.cancelButton} onPress={cancel} disabled={loading}>
-              <Text style={styles.cancelText}>Cancel</Text>
-            </TouchableOpacity>
-            
-            <TouchableOpacity 
-              style={[styles.submitButton, { backgroundColor: colors.primary }]} 
-              onPress={step === 'phone' ? requestOtp : verifyOtp}
-              disabled={loading}
-            >
-              {loading ? (
-                <ActivityIndicator color="#fff" size="small" />
-              ) : (
-                <Text style={styles.submitText}>{step === 'phone' ? 'Send OTP' : 'Verify'}</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        </View>
+      <View style={styles.actions}>
+        <Pill style={styles.action} label="Cancel" kind="soft" onPress={cancel} disabled={loading} />
+        <Pill
+          style={styles.action}
+          label={step === 'phone' ? 'Send code' : 'Sign in'}
+          onPress={step === 'phone' ? requestOtp : verifyOtp}
+          busy={loading}
+        />
       </View>
-    </Modal>
+    </Dialog>
   );
 };
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  card: {
-    padding: 24,
-    borderRadius: 16,
-    shadowColor: '#000',
-    shadowOpacity: 0.1,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 4,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '700',
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 14,
-    marginBottom: 20,
-    lineHeight: 20,
-  },
-  notice: {
-    fontSize: 13,
-    marginTop: -8,
-    marginBottom: 20,
-    lineHeight: 18,
-  },
-  error: {
-    color: '#ff3b30',
-    marginBottom: 12,
-    fontSize: 14,
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 14,
-    fontSize: 16,
-    marginBottom: 20,
-  },
-  actions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-  },
-  cancelButton: {
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    marginRight: 10,
-    justifyContent: 'center',
-  },
-  cancelText: {
-    color: '#8e8e93',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  submitButton: {
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    borderRadius: 10,
-    justifyContent: 'center',
-    minWidth: 100,
-    alignItems: 'center',
-  },
-  submitText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
+  error: { fontSize: 14, lineHeight: 20, fontWeight: '600', marginBottom: 14 },
+  notice: { fontSize: 13, lineHeight: 19, marginBottom: 18 },
+  actions: { flexDirection: 'row', gap: 10 },
+  action: { flex: 1, paddingHorizontal: 12 },
 });

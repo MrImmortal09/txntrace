@@ -57,15 +57,6 @@ jest.mock('react-native-contacts', () => ({
 jest.mock('shared-sms-store', () => ({}));
 jest.mock('txntrace-pdf-extractor', () => ({}));
 
-jest.mock('react-native-safe-area-context', () => {
-  const inset = { top: 0, right: 0, bottom: 0, left: 0 };
-  return {
-    SafeAreaProvider: ({ children }: any) => children,
-    SafeAreaView: ({ children }: any) => children,
-    useSafeAreaInsets: () => inset,
-  };
-});
-
 jest.mock('@react-navigation/native', () => ({
   NavigationContainer: ({ children }: any) => children,
   useFocusEffect: jest.fn(),
@@ -189,23 +180,23 @@ describe('OnboardingTutorial', () => {
     return opened;
   };
 
-  test('Review & Next in the practice queue saves the card and moves on', async () => {
+  test('Save & next in the practice queue saves the card and moves on', async () => {
     const { root } = await openReviewSlide();
     await press(root, 'Food');
-    await press(root, 'Review & Next');
+    await press(root, 'Save & next');
     // The fly-off animation finishes before the sample queue changes.
     await wait(400);
     expect(hasText(root, '1 of 2')).toBe(true);
-    expect(hasText(root, '✓ Saved AMAZON under Food. It left the queue, and the next card slid in.')).toBe(true);
+    expect(hasText(root, 'Saved Amazon under Food.')).toBe(true);
   });
 
   test('a category tapped during the fly-off is ignored', async () => {
     const { root } = await openReviewSlide();
-    await press(root, 'Review & Next');
+    await press(root, 'Save & next');
     await press(root, 'Transport');
-    expect(hasText(root, 'Transport picked. Now tap Review & Next to save it.')).toBe(false);
+    expect(hasText(root, 'Transport it is. Save & next keeps it.')).toBe(false);
     await wait(400);
-    expect(hasText(root, '✓ Saved AMAZON. It left the queue, and the next card slid in.')).toBe(true);
+    expect(hasText(root, 'Saved Amazon.')).toBe(true);
   });
 });
 
@@ -225,7 +216,7 @@ describe('first launch', () => {
     expect(Contacts.requestPermission).not.toHaveBeenCalled();
     await press(root, 'Skip');
     expect(hasText(root, 'Welcome to TxnTrace')).toBe(false);
-    expect(mockSettings.tutorial_seen_version).toBe('1');
+    expect(mockSettings.tutorial_seen_version).toBe('2');
     // Contacts are asked for once the tour is over, so a payer whose name
     // matches a contact can be matched without picking them.
     await flush();
@@ -240,11 +231,20 @@ describe('first launch', () => {
     mockHasData = true;
     const root = await launch();
     expect(hasText(root, 'Welcome to TxnTrace')).toBe(false);
-    expect(mockSettings.tutorial_seen_version).toBe('1');
+    expect(mockSettings.tutorial_seen_version).toBe('2');
+  });
+
+  test('shows the reworked tutorial once to someone who saw the old one', async () => {
+    mockHasData = true;
+    mockSettings.tutorial_seen_version = '1';
+    const root = await launch();
+    expect(hasText(root, 'Welcome to TxnTrace')).toBe(true);
+    await press(root, 'Skip');
+    expect(mockSettings.tutorial_seen_version).toBe('2');
   });
 
   test('Settings can replay the tutorial after it was seen', async () => {
-    mockSettings.tutorial_seen_version = '1';
+    mockSettings.tutorial_seen_version = '2';
     const root = await launch();
     expect(hasText(root, 'Welcome to TxnTrace')).toBe(false);
 
@@ -258,7 +258,7 @@ describe('first launch', () => {
   });
 
   test('Reset App wipes everything and starts over with the first-run tour', async () => {
-    mockSettings.tutorial_seen_version = '1';
+    mockSettings.tutorial_seen_version = '2';
     const root = await launch();
     expect(hasText(root, 'Welcome to TxnTrace')).toBe(false);
 
@@ -271,7 +271,7 @@ describe('first launch', () => {
     // As on a new install: the tour is saved as seen and permissions are asked for.
     await press(root, 'Skip');
     await flush();
-    expect(mockSettings.tutorial_seen_version).toBe('1');
+    expect(mockSettings.tutorial_seen_version).toBe('2');
     expect(Contacts.requestPermission).toHaveBeenCalledTimes(1);
   });
 });

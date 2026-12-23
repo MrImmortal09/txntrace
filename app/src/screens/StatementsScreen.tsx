@@ -1,14 +1,17 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, FlatList, Alert, ScrollView } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { Alert, StyleSheet, View } from 'react-native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import DocumentPicker from 'react-native-document-picker';
 import { BankId, ParsedTransaction } from '../types';
 import { useTheme } from '../theme/ThemeProvider';
+import { CardHead, Chip, FieldLabel, GlassCard, Headline, Pill, ScrollScreen, Tag, Text, TopBar } from '../components/ui';
+import { formatSigned } from '../utils/format';
 import { extractTextFromPdf } from '../utils/PdfExtractor';
 import { parseStatement } from '../parsers/statements';
 import { CreditCard, loadCreditCards } from '../services/creditCards';
 import { PlannedRow, previewStatementImport, saveStatementImport } from '../services/statementImport';
-import { formatRupees, formatShortDate } from '../services/rewards/engine';
+import { formatShortDate } from '../services/rewards/engine';
+import { useReviewQueue } from '../services/reviewQueue';
 
 const BANKS: { id: BankId; name: string }[] = [
   { id: 'hdfc', name: 'HDFC Bank' },
@@ -57,7 +60,9 @@ const readPdf = async (uri: string): Promise<string | null> => {
 };
 
 const StatementsScreen = () => {
+  const navigation = useNavigation<any>();
   const { colors } = useTheme();
+  const { refresh: refreshQueue } = useReviewQueue();
   const [selectedBank, setSelectedBank] = useState<BankId | null>(null);
   const [cards, setCards] = useState<CreditCard[]>([]);
   // undefined = not chosen yet; null = not a credit card (bank account statement).
@@ -139,6 +144,7 @@ const StatementsScreen = () => {
     try {
       setLoading(true);
       const added = await saveStatementImport(plan, cardId);
+      refreshQueue();
       Alert.alert('Imported', added === 0 ? 'Everything on this statement was already tracked.' : `Added ${added} transaction${added === 1 ? '' : 's'}.`);
       setPlan([]);
     } catch (error) {
@@ -151,110 +157,105 @@ const StatementsScreen = () => {
 
   const newCount = plan.filter(p => !p.matchedId).length;
 
-  const chip = (key: string, label: string, active: boolean, onPress: () => void) => (
-    <TouchableOpacity
-      key={key}
-      style={[styles.chip, { borderColor: active ? colors.primary : colors.border, backgroundColor: active ? colors.primary : colors.surface }]}
-      onPress={onPress}
-    >
-      <Text style={[styles.chipText, { color: active ? '#fff' : colors.text }]}>{label}</Text>
-    </TouchableOpacity>
-  );
-
-  const renderRow = ({ item }: { item: PlannedRow }) => {
-    const { row, matchedId } = item;
-    const isCredit = row.type === 'credit';
-    return (
-      <View style={[styles.txnRow, { borderBottomColor: colors.border }, matchedId ? styles.dimmed : null]}>
-        <View style={styles.txnMain}>
-          <Text style={[styles.merchant, { color: colors.text }]} numberOfLines={1}>
-            {row.merchant || 'Unknown'}
-          </Text>
-          <Text style={[styles.meta, { color: colors.textSecondary }]}>
-            {formatShortDate(new Date(row.timestamp))}
-            {matchedId ? ' · already tracked' : ' · new'}
-          </Text>
-        </View>
-        <Text style={[styles.amount, { color: isCredit ? colors.success : colors.text }]}>
-          {isCredit ? '+' : ''}
-          {formatRupees(row.amount, 2)}
-        </Text>
-      </View>
-    );
+  const pickCard = (id: string | null) => {
+    setCardId(id);
+    setPlan([]);
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <Text style={[styles.header, { color: colors.text }]}>Import Statement</Text>
+    <ScrollScreen>
+      <TopBar onBack={() => navigation.goBack()} />
+      <Headline
+        title="Import a statement."
+        remark="Fills in what was missed."
+        facts={[{ parts: ['Anything already here from a bank message is skipped.'] }]}
+      />
 
-      <Text style={[styles.label, { color: colors.text }]}>1. Bank</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-        {BANKS.map(b => chip(b.id, b.name, selectedBank === b.id, () => pickBank(b.id)))}
-      </ScrollView>
-
-      <Text style={[styles.label, { color: colors.text }]}>2. Card</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-        {cards.map(c => chip(c.id, `${c.name}${c.last4 ? ` ••${c.last4}` : ''}`, cardId === c.id, () => (setCardId(c.id), setPlan([]))))}
-        {chip('none', 'Bank account', cardId === null, () => (setCardId(null), setPlan([])))}
-      </ScrollView>
-
-      <TouchableOpacity
-        style={[styles.primaryButton, { backgroundColor: colors.primary }, loading && styles.dimmed]}
-        onPress={handlePickDocument}
-        disabled={loading}
-      >
-        <Text style={styles.primaryButtonText}>{loading ? 'Processing…' : '3. Select statement file'}</Text>
-      </TouchableOpacity>
-
-      <View style={styles.previewSection}>
-        {plan.length > 0 ? (
-          <>
-            <Text style={[styles.summary, { color: colors.textSecondary }]}>
-              {newCount} new · {plan.length - newCount} already tracked from SMS
-            </Text>
-            <FlatList
-              data={plan}
-              keyExtractor={item => item.id}
-              renderItem={renderRow}
-              style={[styles.list, { backgroundColor: colors.surface, borderColor: colors.border }]}
+      <GlassCard>
+        <FieldLabel>Which bank is it from?</FieldLabel>
+        <View style={styles.chips}>
+          {BANKS.map(b => (
+            <Chip key={b.id} label={b.name} selected={selectedBank === b.id} onPress={() => pickBank(b.id)} />
+          ))}
+        </View>
+        <FieldLabel>What is it for?</FieldLabel>
+        <View style={styles.chips}>
+          <Chip label="Bank account" icon="landmark" selected={cardId === null} onPress={() => pickCard(null)} />
+          {cards.map(c => (
+            <Chip
+              key={c.id}
+              label={`${c.name}${c.last4 ? ` ••${c.last4}` : ''}`}
+              icon="credit-card"
+              selected={cardId === c.id}
+              onPress={() => pickCard(c.id)}
             />
-            <TouchableOpacity
-              style={[styles.primaryButton, { backgroundColor: colors.success }, (loading || newCount === 0) && styles.dimmed]}
-              onPress={handleSave}
-              disabled={loading || newCount === 0}
+          ))}
+        </View>
+        <Pill
+          label={loading ? 'Reading it…' : 'Choose the file'}
+          icon="file-text"
+          onPress={handlePickDocument}
+          disabled={!selectedBank || cardId === undefined}
+          busy={loading}
+        />
+        <Text style={[styles.hint, { color: colors.textSecondary }]}>PDF, CSV or Excel, as your bank sent it.</Text>
+      </GlassCard>
+
+      {plan.length > 0 ? (
+        <GlassCard>
+          <CardHead
+            icon="receipt-text"
+            title={newCount === 0 ? 'Nothing new on it' : `${newCount} new on it`}
+            note={`${plan.length - newCount} already here from your bank’s messages.`}
+          />
+          {plan.map(({ id, row, matchedId }, i) => (
+            <View
+              key={id}
+              style={[styles.row, i > 0 && { borderTopWidth: 1, borderTopColor: colors.border }]}
+              accessible
+              accessibilityLabel={`${row.merchant || 'Unknown'}, ${formatSigned(row.amount, row.type)}, ${matchedId ? 'already here' : 'new'}`}
             >
-              <Text style={styles.primaryButtonText}>{newCount === 0 ? 'Nothing new to add' : `Add ${newCount} transaction${newCount === 1 ? '' : 's'}`}</Text>
-            </TouchableOpacity>
-          </>
-        ) : (
-          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-            Spends already tracked from SMS are skipped, so importing only fills in what was missed.
-          </Text>
-        )}
-      </View>
-    </View>
+              <View style={styles.flex}>
+                <Text style={[styles.merchant, { color: matchedId ? colors.textSecondary : colors.text }]} numberOfLines={1}>
+                  {row.merchant || 'Unknown'}
+                </Text>
+                <Text style={[styles.meta, { color: colors.textSecondary }]}>
+                  {formatShortDate(new Date(row.timestamp))}
+                  {matchedId ? ' · already here' : ''}
+                </Text>
+              </View>
+              {matchedId ? null : <Tag kind="lime" label="New" />}
+              <Text
+                style={[
+                  styles.amount,
+                  { color: matchedId ? colors.textSecondary : row.type === 'credit' ? colors.success : colors.text },
+                ]}
+              >
+                {formatSigned(row.amount, row.type)}
+              </Text>
+            </View>
+          ))}
+          <Pill
+            style={styles.save}
+            label={newCount === 0 ? 'Nothing new to add' : `Add ${newCount} transaction${newCount === 1 ? '' : 's'}`}
+            onPress={handleSave}
+            disabled={loading || newCount === 0}
+          />
+        </GlassCard>
+      ) : null}
+    </ScrollScreen>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 16 },
-  header: { fontSize: 24, fontWeight: 'bold', marginBottom: 12 },
-  label: { fontSize: 15, fontWeight: '600', marginBottom: 8, marginTop: 8 },
-  chips: { gap: 8, paddingBottom: 8 },
-  chip: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 7 },
-  chipText: { fontSize: 13, fontWeight: '600' },
-  primaryButton: { padding: 14, borderRadius: 10, alignItems: 'center', marginTop: 12 },
-  primaryButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  dimmed: { opacity: 0.5 },
-  previewSection: { flex: 1, marginTop: 12 },
-  summary: { fontSize: 13, fontWeight: '600', marginBottom: 8 },
-  list: { flex: 1, borderRadius: 10, borderWidth: 1 },
-  txnRow: { flexDirection: 'row', alignItems: 'center', padding: 12, borderBottomWidth: StyleSheet.hairlineWidth },
-  txnMain: { flex: 1, marginRight: 10 },
-  merchant: { fontSize: 14, fontWeight: '600' },
-  meta: { fontSize: 12, marginTop: 2 },
-  amount: { fontSize: 14, fontWeight: '700' },
-  emptyText: { fontSize: 13, lineHeight: 19 },
+  flex: { flex: 1, minWidth: 0 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 },
+  hint: { fontSize: 13, textAlign: 'center', marginTop: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 11, minHeight: 56 },
+  merchant: { fontSize: 15, fontWeight: '600' },
+  meta: { fontSize: 13, marginTop: 2 },
+  amount: { fontSize: 15, fontWeight: '700' },
+  save: { marginTop: 14 },
 });
 
 export default StatementsScreen;

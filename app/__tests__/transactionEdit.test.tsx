@@ -47,6 +47,11 @@ const press = async (root: ReactTestInstance, label: string) => {
   });
 };
 
+const pressClose = (root: ReactTestInstance) =>
+  act(async () =>
+    root.findAll(node => node.props.accessibilityLabel === 'Close' && typeof node.props.onPress === 'function')[0].props.onPress()
+  );
+
 const spend: TransactionRow = {
   id: 'txn_1',
   bank: 'HDFC Bank',
@@ -155,11 +160,11 @@ describe('editing keeps what it shouldn’t touch', () => {
 });
 
 describe('leaving an edit', () => {
-  test('✕ with unsaved changes asks before discarding them', async () => {
+  test('Close with unsaved changes asks before discarding them', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     const { root, onClose } = await openEditor(spend);
     await typeNote(root, 'Changed my mind');
-    await press(root, '✕');
+    await pressClose(root);
 
     expect(onClose).not.toHaveBeenCalled();
     expect(alert).toHaveBeenCalledWith('Discard changes?', expect.any(String), expect.any(Array));
@@ -168,10 +173,10 @@ describe('leaving an edit', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  test('✕ with nothing changed closes straight away', async () => {
+  test('Close with nothing changed closes straight away', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     const { root, onClose } = await openEditor(spend);
-    await press(root, '✕');
+    await pressClose(root);
     expect(alert).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
   });

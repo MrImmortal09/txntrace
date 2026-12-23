@@ -3,8 +3,8 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { StatusBar, StyleSheet, View, Text, AppState, TouchableOpacity, Platform } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ActivityIndicator, AppState, Platform, StatusBar, StyleSheet, View } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
 import { TabNavigator } from './src/screens/TabNavigator';
 import { setupDatabase } from './src/db/schema';
@@ -17,9 +17,29 @@ import OnboardingTutorial from './src/components/onboarding/OnboardingTutorial';
 import { TutorialContext } from './src/components/onboarding/TutorialContext';
 import { PermissionSheetHost } from './src/components/PermissionSheet';
 import { AppResetContext } from './src/components/AppResetContext';
+import { Backdrop, Icon, RoundButton, Text } from './src/components/ui';
 import { resetAppData } from './src/services/dataReset';
 
 import { ThemeProvider, useTheme } from './src/theme/ThemeProvider';
+
+/** Floats over the top of whatever is open, so the screen under it doesn't jump. */
+const SmsErrorBanner = ({ message, onDismiss }: { message: string; onDismiss: () => void }) => {
+  const { colors } = useTheme();
+  const { top } = useSafeAreaInsets();
+  return (
+    <View
+      style={[
+        styles.banner,
+        { top: top + 6, backgroundColor: colors.surface, borderColor: colors.danger, boxShadow: `0px 16px 34px -14px ${colors.cardShadow}` },
+      ]}
+      accessibilityRole="alert"
+    >
+      <Icon name="triangle-alert" color={colors.danger} size={20} />
+      <Text style={[styles.bannerText, { color: colors.text }]}>{message}</Text>
+      <RoundButton icon="x" onPress={onDismiss} accessibilityLabel="Dismiss" size={34} />
+    </View>
+  );
+};
 
 function MainApp() {
   const { isDark, colors, setThemePreference } = useTheme();
@@ -50,7 +70,7 @@ function MainApp() {
         await setupDatabase();
         // First launch: the tutorial explains why SMS access is needed, so the
         // one permission prompt waits until it's done. Later launches never
-        // prompt; Home and Daily show a banner while SMS access is off, and
+        // prompt; Home shows a banner while SMS access is off, and
         // contacts are asked for when a split first needs them. If the flag
         // can't be read, don't hold the app up with a tutorial.
         if (await shouldShowTutorial().catch(() => false)) {
@@ -106,8 +126,9 @@ function MainApp() {
 
   if (!dbInitialized) {
     return (
-      <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
-        <Text style={{ color: colors.text }}>Initializing Database...</Text>
+      <View style={styles.loadingContainer}>
+        <Backdrop />
+        <ActivityIndicator color={colors.text} accessibilityLabel="Opening" />
       </View>
     );
   }
@@ -118,14 +139,6 @@ function MainApp() {
         barStyle={isDark ? 'light-content' : 'dark-content'}
         {...(Platform.OS === 'android' ? { backgroundColor: colors.background } : null)}
       />
-      {smsError && (
-        <View style={[styles.banner, { backgroundColor: colors.danger }]}>
-          <Text style={styles.bannerText}>{smsError}</Text>
-          <TouchableOpacity onPress={() => setSmsError(null)}>
-            <Text style={styles.bannerDismiss}>✕</Text>
-          </TouchableOpacity>
-        </View>
-      )}
       <AppResetContext.Provider value={resetApp}>
         <TutorialContext.Provider value={replayTutorial}>
           <NavigationContainer key={generation}>
@@ -133,6 +146,7 @@ function MainApp() {
           </NavigationContainer>
         </TutorialContext.Provider>
       </AppResetContext.Provider>
+      {smsError ? <SmsErrorBanner message={smsError} onDismiss={() => setSmsError(null)} /> : null}
       <OnboardingTutorial visible={tutorial !== 'hidden'} firstRun={tutorial === 'firstRun'} onDone={finishTutorial} />
       <PermissionSheetHost />
     </SafeAreaProvider>
@@ -142,14 +156,18 @@ function MainApp() {
 const styles = StyleSheet.create({
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   banner: {
-    padding: 12,
-    paddingTop: 50,
+    position: 'absolute',
+    left: 12,
+    right: 12,
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 11,
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 12,
+    paddingLeft: 16,
   },
-  bannerText: { color: 'white', fontSize: 14, fontWeight: 'bold', flex: 1 },
-  bannerDismiss: { color: 'white', fontSize: 18, fontWeight: 'bold', marginLeft: 10, padding: 4 },
+  bannerText: { flex: 1, fontSize: 14.5, lineHeight: 20, fontWeight: '600' },
 });
 
 export default function App() {

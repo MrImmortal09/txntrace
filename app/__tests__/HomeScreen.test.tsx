@@ -54,9 +54,11 @@ jest.mock('../src/db/schema', () => {
   };
 });
 
+const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => {
   const R = require('react');
   return {
+    useNavigation: () => ({ navigate: mockNavigate }),
     useFocusEffect: (cb: any) => {
       R.useEffect(() => {
         cb();
@@ -71,25 +73,7 @@ jest.mock('../src/components/BankIcon', () => {
 });
 
 jest.mock('../src/theme/ThemeProvider', () => ({
-  useTheme: () => ({
-    colors: {
-      background: '#F9FAFB',
-      surface: '#FFFFFF',
-      text: '#111827',
-      textSecondary: '#6B7280',
-      primary: '#2563EB',
-      accent: '#10B981',
-      border: '#E5E7EB',
-      danger: '#EF4444',
-      warning: '#F59E0B',
-      success: '#10B981',
-      cardShadow: 'rgba(0, 0, 0, 0.05)',
-      tabBarBg: '#FFFFFF',
-      tabBarActive: '#2563EB',
-      tabBarInactive: '#9CA3AF',
-    },
-    isDark: false,
-  }),
+  useTheme: () => ({ colors: jest.requireActual('../src/theme/colors').lightTheme, isDark: false }),
 }));
 
 describe('HomeScreen Spends Dashboard', () => {
@@ -167,15 +151,15 @@ describe('HomeScreen Spends Dashboard', () => {
 
     const root = renderer.root;
 
-    // 1. Title
+    // 1. Headline and cards. No earlier month to compare with, so it counts the spends.
     const texts = root.findAllByType('Text').map((t: any) => t.props.children);
     const flattenedTexts = texts.flat().join(' ');
 
-    expect(flattenedTexts).toContain('Dashboard');
-    expect(flattenedTexts).toContain('My Spends');
+    expect(flattenedTexts).toMatch(/2 spends in \w+\./);
+    expect(flattenedTexts).toContain('My spends');
     expect(flattenedTexts).toContain('Owed to you');
-    expect(flattenedTexts).toContain('Spend by Category');
-    expect(flattenedTexts).toContain('All Spends (Mine)');
+    expect(flattenedTexts).toContain('Where it goes');
+    expect(flattenedTexts).toContain('All my spends');
 
     // 2. Note-first display verification:
     // txn_1 has note "Dinner with team" -> "Dinner with team" must be visible
@@ -192,8 +176,40 @@ describe('HomeScreen Spends Dashboard', () => {
     // txn_unreviewed (reviewed = 0) must NOT be shown
     expect(flattenedTexts).not.toContain('UNREVIEWED CAFE');
 
-    // 3. Spends total should equal 450 + 1200 = 1650.00
-    expect(flattenedTexts).toContain('1650.00');
+    // 3. Spends total should equal 450 + 1200, drawn as dots with a label
+    expect(root.findAll((n: any) => n.props.accessibilityLabel === '₹1,650').length).toBeGreaterThan(0);
+  });
+
+  test('the headline says how this month compares with the last one', async () => {
+    const now = new Date();
+    const spend = (id: string, date: Date, amount: number) => ({
+      id, bank: 'hdfc', amount, type: 'debit', merchant_raw: id, date: date.toISOString(), category: 'Food', note: '', reviewed: 1,
+    });
+    // The 1st of each month, so both have gone by whatever day this runs on.
+    const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 30);
+    const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1, 0, 30);
+    setMockData([spend('new', thisMonth, 400), spend('old', lastMonth, 1000)], []);
+
+    let renderer: any;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(<HomeScreen />);
+      await Promise.resolve();
+    });
+    const texts = renderer.root.findAllByType('Text').map((t: any) => t.props.children).flat().join(' ');
+    expect(texts).toMatch(/Under .+ so far\./);
+    expect(texts).toContain('₹600');
+  });
+
+  test('Settings opens from the gear', async () => {
+    let renderer: any;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(<HomeScreen />);
+      await Promise.resolve();
+    });
+    await ReactTestRenderer.act(async () => {
+      renderer.root.findAll((n: any) => n.props.accessibilityLabel === 'Settings' && n.props.onPress)[0].props.onPress();
+    });
+    expect(mockNavigate).toHaveBeenCalledWith('Settings');
   });
 
   test('clicking a transaction opens TransactionDetailModal with full info', async () => {
@@ -331,15 +347,15 @@ describe('HomeScreen Spends Dashboard', () => {
       await Promise.resolve();
     });
 
-    // "Back to Current Month" button should appear
+    // "Back to this month" button should appear
     const texts = root.findAllByType('Text').map((t: any) => t.props.children).flat().join(' ');
-    expect(texts).toContain('Back to Current Month');
+    expect(texts).toContain('Back to this month');
 
     // Tap reset to current month
     const resetBtn = root.find(
       (n: any) => {
         const text = (n.findAllByType?.('Text') || []).map((x: any) => x.props.children).flat().join(' ');
-        return text.includes('Back to Current Month') && typeof n.props.onPress === 'function';
+        return text.includes('Back to this month') && typeof n.props.onPress === 'function';
       }
     );
     expect(resetBtn).toBeDefined();
@@ -350,6 +366,6 @@ describe('HomeScreen Spends Dashboard', () => {
     });
 
     const textsAfterReset = root.findAllByType('Text').map((t: any) => t.props.children).flat().join(' ');
-    expect(textsAfterReset).not.toContain('Back to Current Month');
+    expect(textsAfterReset).not.toContain('Back to this month');
   });
 });

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { useTheme } from '../theme/ThemeProvider';
+import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 import { Category, loadCategories, updateTransactionDetails } from '../services/transactionEdits';
+import { categoryLook } from '../constants/categories';
 import type { TransactionRow } from './TransactionDetailModal';
+import { Chip, Field, FieldLabel, Pill } from './ui';
 
 interface Props {
   transaction: TransactionRow;
@@ -18,7 +19,6 @@ const matches = (stored: string | null, category: Category) =>
 
 /** Category and note for a spend that's already been cleared, shown inside the detail sheet. */
 const TransactionEditForm = ({ transaction, onCancel, onSaved, onDirtyChange }: Props) => {
-  const { colors } = useTheme();
   const [categories, setCategories] = useState<Category[]>([]);
   // Starts as what's saved, so a Save before the list loads (or if it fails
   // to) can't wipe the category.
@@ -59,75 +59,39 @@ const TransactionEditForm = ({ transaction, onCancel, onSaved, onDirtyChange }: 
 
   return (
     <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-      <Text style={[styles.label, { color: colors.textSecondary }]}>Category</Text>
+      <FieldLabel>Category</FieldLabel>
       <View style={styles.chips}>
         {categories.map(c => {
-          const selected = category === c.id;
+          const look = categoryLook(c.name);
           return (
-            <TouchableOpacity
+            <Chip
               key={c.id}
-              style={[
-                styles.chip,
-                { backgroundColor: selected ? colors.primary : colors.background, borderColor: selected ? colors.primary : colors.border },
-              ]}
+              label={c.name}
+              icon={look.icon}
+              iconColor={look.color}
+              selected={category === c.id}
               // Tapping the picked one again clears it back to Other.
-              onPress={() => setCategory(selected ? null : c.id)}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-            >
-              <Text style={[styles.chipText, { color: selected ? colors.onPrimary : colors.text }]}>{c.name}</Text>
-            </TouchableOpacity>
+              onPress={() => setCategory(category === c.id ? null : c.id)}
+            />
           );
         })}
       </View>
 
-      <Text style={[styles.label, { color: colors.textSecondary }]}>Note</Text>
-      <TextInput
-        style={[styles.note, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }]}
-        value={note}
-        onChangeText={setNote}
-        placeholder="What was this for?"
-        placeholderTextColor={colors.textSecondary}
-        multiline
-      />
+      <Field label="Note" value={note} onChangeText={setNote} placeholder="What was this for?" multiline />
 
       <View style={styles.buttons}>
-        <TouchableOpacity
-          style={[styles.button, styles.cancel, { borderColor: colors.border }]}
-          onPress={onCancel}
-          disabled={saving}
-          accessibilityRole="button"
-        >
-          <Text style={[styles.buttonText, { color: colors.text }]}>Cancel</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.button, { backgroundColor: colors.primary }]}
-          onPress={save}
-          disabled={saving}
-          accessibilityRole="button"
-        >
-          {saving ? (
-            <ActivityIndicator color={colors.onPrimary} />
-          ) : (
-            <Text style={[styles.buttonText, { color: colors.onPrimary }]}>Save</Text>
-          )}
-        </TouchableOpacity>
+        <Pill style={styles.button} label="Cancel" kind="soft" onPress={onCancel} disabled={saving} />
+        <Pill style={styles.button} label="Save" onPress={save} busy={saving} />
       </View>
     </ScrollView>
   );
 };
 
 const styles = StyleSheet.create({
-  scroll: { marginTop: 8 },
-  label: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 12, marginBottom: 8 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1 },
-  chipText: { fontSize: 14, fontWeight: '500' },
-  note: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 15, minHeight: 72, textAlignVertical: 'top' },
-  buttons: { flexDirection: 'row', gap: 10, marginTop: 20, marginBottom: 4 },
-  button: { flex: 1, borderRadius: 10, paddingVertical: 13, alignItems: 'center', justifyContent: 'center' },
-  cancel: { borderWidth: 1 },
-  buttonText: { fontSize: 15, fontWeight: '700' },
+  scroll: { flexGrow: 0, flexShrink: 1 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
+  buttons: { flexDirection: 'row', gap: 10 },
+  button: { flex: 1 },
 });
 
 export default TransactionEditForm;

@@ -5,13 +5,12 @@ import {
   PanResponder,
   ScrollView,
   StyleSheet,
-  Text,
-  TouchableOpacity,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/ThemeProvider';
+import { Backdrop, Icon, Pill, SerifText, Text } from '../ui';
 import { Slide, SLIDES } from './slides';
 
 interface Props {
@@ -49,25 +48,30 @@ const SlidePage = ({ slide, active, width, firstRun }: { slide: Slide; active: b
 
         {eyebrow ? (
           <View style={styles.eyebrow}>
-            {eyebrow.Icon ? <eyebrow.Icon color={colors.primary} size={15} /> : null}
-            <Text style={[styles.eyebrowText, { color: colors.primary }]}>{eyebrow.label.toUpperCase()}</Text>
+            {eyebrow.Icon ? <eyebrow.Icon color={colors.textSecondary} size={17} /> : null}
+            <Text style={[styles.eyebrowText, { color: colors.textSecondary }]}>{eyebrow.label}</Text>
           </View>
         ) : null}
-        <Text style={[styles.title, { color: colors.text }]} accessibilityRole="header">
+        <Text style={[styles.title, { color: colors.text }]} accessibilityRole="header" maxFontSizeMultiplier={1.3}>
           {slide.title}
         </Text>
-        <Text style={[styles.body, { color: colors.textSecondary }]}>{slide.body}</Text>
+        {slide.remark ? (
+          <SerifText style={[styles.remark, { color: colors.link }]} maxFontSizeMultiplier={1.3}>{slide.remark}</SerifText>
+        ) : null}
+        {slide.body ? <Text style={[styles.body, { color: colors.textSecondary }]}>{slide.body}</Text> : null}
 
-        {slide.points.map(point => (
-          <View key={point.lead} style={styles.point}>
-            <View style={[styles.pointIcon, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <Text style={styles.pointIconText}>{point.icon}</Text>
+        <View style={styles.points}>
+          {slide.points.map(point => (
+            <View key={point.lead} style={styles.point}>
+              <View style={[styles.pointIcon, { backgroundColor: colors.glassStrong }]}>
+                <Icon name={point.icon} color={colors.text} size={17} />
+              </View>
+              <Text style={[styles.pointText, { color: colors.textSecondary }]}>
+                <Text style={[styles.pointLead, { color: colors.text }]}>{point.lead}</Text> {point.text}
+              </Text>
             </View>
-            <Text style={[styles.pointText, { color: colors.textSecondary }]}>
-              <Text style={[styles.pointLead, { color: colors.text }]}>{point.lead}</Text> {point.text}
-            </Text>
-          </View>
-        ))}
+          ))}
+        </View>
 
         {footnote ? <Text style={[styles.footnote, { color: colors.textSecondary }]}>{footnote}</Text> : null}
       </ScrollView>
@@ -156,25 +160,15 @@ const Tour = ({ visible, firstRun, onDone, backRef }: TourProps) => {
     <View
       style={[
         styles.container,
-        { backgroundColor: colors.background, paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) },
+        { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) },
       ]}
     >
+      <Backdrop />
       <View style={styles.header}>
         <Text style={[styles.step, { color: colors.textSecondary }]}>
           {index + 1} of {SLIDES.length}
         </Text>
-        <TouchableOpacity
-          onPress={onDone}
-          disabled={isLast}
-          style={isLast && styles.hidden}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          accessibilityRole="button"
-          accessibilityLabel="Skip tutorial"
-          accessibilityElementsHidden={isLast}
-          importantForAccessibility={isLast ? 'no-hide-descendants' : 'auto'}
-        >
-          <Text style={[styles.skip, { color: colors.primary }]}>Skip</Text>
-        </TouchableOpacity>
+        {isLast ? null : <Pill label="Skip" kind="soft" small onPress={onDone} accessibilityLabel="Skip tutorial" />}
       </View>
 
       <View style={styles.pager} {...pager.panHandlers}>
@@ -197,23 +191,13 @@ const Tour = ({ visible, firstRun, onDone, backRef }: TourProps) => {
         </View>
 
         <View style={styles.navRow}>
-          <TouchableOpacity
-            style={[styles.navButton, { borderColor: colors.border }, isFirst && styles.hidden]}
-            onPress={() => goTo(index - 1)}
-            disabled={isFirst}
-            accessibilityRole="button"
-            accessibilityElementsHidden={isFirst}
-            importantForAccessibility={isFirst ? 'no-hide-descendants' : 'auto'}
-          >
-            <Text style={[styles.navButtonText, { color: colors.text }]}>Back</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.navButton, styles.primaryButton, { backgroundColor: colors.primary, borderColor: colors.primary }]}
+          {isFirst ? null : <Pill style={styles.back} label="Back" kind="soft" onPress={() => goTo(index - 1)} />}
+          <Pill
+            style={styles.next}
+            label={isLast ? 'Get started' : 'Next'}
+            trailing={isLast ? undefined : 'arrow-right'}
             onPress={() => (isLast ? onDone() : goTo(index + 1))}
-            accessibilityRole="button"
-          >
-            <Text style={[styles.navButtonText, { color: colors.onPrimary }]}>{isLast ? 'Get started' : 'Next'}</Text>
-          </TouchableOpacity>
+          />
         </View>
       </View>
     </View>
@@ -221,7 +205,7 @@ const Tour = ({ visible, firstRun, onDone, backRef }: TourProps) => {
 };
 
 /**
- * First-run walkthrough of every tab, with practice versions of the Daily and
+ * First-run walkthrough of every tab, with practice versions of the two
  * Review swipes. Slides change by swiping anywhere outside a demo, or with
  * Back / Next.
  *
@@ -250,42 +234,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    minHeight: 54,
     paddingHorizontal: 20,
-    paddingVertical: 12,
+    paddingVertical: 10,
   },
-  step: { fontSize: 13, fontWeight: '600' },
-  skip: { fontSize: 15, fontWeight: '600' },
-  hidden: { opacity: 0 },
+  step: { fontSize: 14, fontWeight: '600' },
 
   pager: { flex: 1, overflow: 'hidden' },
   strip: { flex: 1, flexDirection: 'row' },
   slideContent: { paddingHorizontal: 24, paddingBottom: 24 },
-  visual: { minHeight: 180, justifyContent: 'center', alignItems: 'center', marginTop: 4, marginBottom: 20 },
-  eyebrow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
-  eyebrowText: { fontSize: 12, fontWeight: '700', letterSpacing: 0.8 },
-  title: { fontSize: 24, fontWeight: 'bold', marginBottom: 8 },
-  body: { fontSize: 15, lineHeight: 22, marginBottom: 16 },
-  point: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 12 },
-  pointIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pointIconText: { fontSize: 15 },
-  pointText: { flex: 1, fontSize: 14, lineHeight: 20, paddingTop: 6 },
+  visual: { minHeight: 180, justifyContent: 'center', alignItems: 'center', marginTop: 12, marginBottom: 22 },
+  eyebrow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 6 },
+  eyebrowText: { fontSize: 15 },
+  title: { fontSize: 30, lineHeight: 34, fontWeight: '600', letterSpacing: -0.9 },
+  remark: { fontSize: 29, lineHeight: 34, letterSpacing: -0.7 },
+  body: { fontSize: 15.5, lineHeight: 22, marginTop: 10 },
+  points: { gap: 13, marginTop: 18 },
+  point: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  pointIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  pointText: { flex: 1, fontSize: 15, lineHeight: 21, paddingTop: 7 },
   pointLead: { fontWeight: '700' },
-  footnote: { fontSize: 13, textAlign: 'center', marginTop: 12 },
+  footnote: { fontSize: 13.5, lineHeight: 19, textAlign: 'center', marginTop: 18 },
 
   footer: { paddingHorizontal: 20, paddingTop: 8 },
   dots: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, marginBottom: 14 },
   dot: { height: 8, borderRadius: 4 },
-  navRow: { flexDirection: 'row', gap: 12 },
-  navButton: { flex: 1, borderWidth: 1, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
-  primaryButton: { flex: 2 },
-  navButtonText: { fontSize: 16, fontWeight: '700' },
+  navRow: { flexDirection: 'row', gap: 10 },
+  back: { flex: 1 },
+  next: { flex: 2 },
 });
 
 export default OnboardingTutorial;

@@ -44,6 +44,13 @@
 	<string>TxnTrace uses your location to record the place of transactions.</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
+	<key>UIAppFonts</key>
+	<array>
+		<string>Newsreader72pt-LightItalic.ttf</string>
+		<string>SchibstedGrotesk-Bold.ttf</string>
+		<string>SchibstedGrotesk-Medium.ttf</string>
+		<string>SchibstedGrotesk-SemiBold.ttf</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIRequiredDeviceCapabilities</key>

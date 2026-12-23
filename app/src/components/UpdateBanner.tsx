@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useTheme } from '../theme/ThemeProvider';
 import { completeUpdate, useUpdateStatus } from '../services/playStoreUpdate';
+import { Pill, RoundButton, Text } from './ui';
 
 /**
- * Bar shown above the tab bar once a Play Store update has finished downloading. The update
+ * Card floating above the tab bar once a Play Store update has finished downloading. The update
  * installs by itself when the phone is idle; this only offers to restart straight away.
  */
 export const UpdateBanner = () => {
@@ -25,17 +26,18 @@ export const UpdateBanner = () => {
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
+    <View
+      style={[
+        styles.container,
+        { backgroundColor: colors.tabBarBg, borderColor: colors.edge, boxShadow: `0px 12px 28px -14px ${colors.cardShadow}` },
+      ]}
+    >
       <View style={styles.message}>
         <Text style={[styles.title, { color: colors.text }]}>Update ready</Text>
         <Text style={[styles.subtitle, { color: colors.textSecondary }]}>Installs when your phone is idle</Text>
       </View>
-      <TouchableOpacity style={styles.action} onPress={() => completeUpdate()}>
-        <Text style={[styles.actionText, { color: colors.primary }]}>Restart</Text>
-      </TouchableOpacity>
-      <TouchableOpacity style={styles.action} onPress={() => setDismissed(true)} accessibilityLabel="Dismiss">
-        <Text style={[styles.dismissText, { color: colors.textSecondary }]}>✕</Text>
-      </TouchableOpacity>
+      <Pill label="Restart" small onPress={() => completeUpdate()} />
+      <RoundButton icon="x" size={34} onPress={() => setDismissed(true)} accessibilityLabel="Dismiss" />
     </View>
   );
 };
@@ -44,15 +46,15 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 8,
-    paddingLeft: 16,
-    paddingRight: 6,
-    borderTopWidth: 1,
+    gap: 8,
+    paddingVertical: 10,
+    paddingLeft: 18,
+    paddingRight: 10,
+    marginBottom: 8,
+    borderRadius: 24,
+    borderWidth: 1,
   },
   message: { flex: 1 },
-  title: { fontSize: 14, fontWeight: '600' },
-  subtitle: { fontSize: 12, marginTop: 2 },
-  action: { paddingHorizontal: 10, paddingVertical: 8 },
-  actionText: { fontSize: 14, fontWeight: '700' },
-  dismissText: { fontSize: 16, fontWeight: '600' },
+  title: { fontSize: 15, fontWeight: '600' },
+  subtitle: { fontSize: 13, marginTop: 1 },
 });

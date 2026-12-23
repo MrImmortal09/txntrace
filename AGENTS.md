@@ -23,17 +23,19 @@ Welcome! This document defines operational standards, branch policies, and devel
 ### 1. Mobile App (`app/`)
 - **Framework**: React Native 0.87 (React 19, TypeScript).
 - **Database**: Local-first SQLite database via `@op-engineering/op-sqlite` (`txntrace.sqlite`).
-- **Navigation**:
-  - `Home`: Dashboard and spending summary.
-  - `Daily`: "Needs Review" queue for unreviewed transactions, with quick split action, confirm action, and manual SMS paste (`+` button).
-  - `Review`: Card-by-card swipe review interface.
+- **Navigation** (`app/src/screens/TabNavigator.tsx`): four tabs, with Settings opening over them from the gear on Home.
+  - `Home`: How the month is going, where the money went, card dues, friend balances and every confirmed spend.
+  - `Review`: The queue of new transactions, as a list (swipe right or Mine, Split, Friend) or one by one (category, note, reward tier). `+` pastes an SMS by hand. Both views share `src/services/reviewQueue.tsx`.
+  - `Cards`: Credit card dues, statements and rewards.
   - `Friends`: Split balances and contact settlement tracking.
-  - `More`: Settings, Statements, and SMS Logs.
+  - `Settings`: SMS setup, message log, backup and sync, appearance, tutorial, diagnostics.
+  - `Statements` is registered but not linked from anywhere: the bank statement parsers are still stubs that return nothing.
+- **Design system** (`app/src/components/ui/`): use its `Text`, `Pill`, `GlassCard`, `ToneCard`, `Icon`, `SheetPage` and so on rather than the React Native originals, so fonts and both themes apply.
 - **SMS Parsers** (`app/src/parsers/sms/`):
   - Supported Indian banks: HDFC, ICICI, SBI, Axis, IndusInd, Yes Bank, IDFC First.
   - Ingestion mechanisms:
     - iOS Shortcuts Automation via `IngestSMSIntent.swift` & `SharedSMSStore`.
-    - Manual paste via `PasteSMSModal` on the Daily screen (`ingestManualSMS`).
+    - Manual paste via `PasteSMSModal` on the Review screen (`ingestManualSMS`).
   - Deduplication: Handled via bank reference numbers (`extractReference`) and content hashing (`contentKey`).
 - **Statement Parsers** (`app/src/parsers/statements/`):
   - Bank statement PDF/CSV/Excel ingestion.

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, View } from 'react-native';
 import { useTheme } from '../theme/ThemeProvider';
 import { ParseReportReason, reportParseProblem } from '../services/webSync';
 import type { TransactionRow } from './TransactionDetailModal';
+import { Chip, Field, FieldLabel, Pill, Text } from './ui';
 
 interface Props {
   transaction: TransactionRow;
@@ -56,34 +57,18 @@ const ReportParseForm = ({ transaction, onCancel, onSent }: Props) => {
 
   return (
     <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-      <Text style={[styles.label, { color: colors.textSecondary }]}>What’s wrong?</Text>
+      <FieldLabel>What’s wrong?</FieldLabel>
       <View style={styles.chips}>
-        {REASONS.map(r => {
-          const selected = reason === r.id;
-          return (
-            <TouchableOpacity
-              key={r.id}
-              style={[
-                styles.chip,
-                { backgroundColor: selected ? colors.primary : colors.background, borderColor: selected ? colors.primary : colors.border },
-              ]}
-              onPress={() => setReason(r.id)}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-            >
-              <Text style={[styles.chipText, { color: selected ? colors.onPrimary : colors.text }]}>{r.label}</Text>
-            </TouchableOpacity>
-          );
-        })}
+        {REASONS.map(r => (
+          <Chip key={r.id} label={r.label} selected={reason === r.id} onPress={() => setReason(r.id)} />
+        ))}
       </View>
 
-      <Text style={[styles.label, { color: colors.textSecondary }]}>Details (optional)</Text>
-      <TextInput
-        style={[styles.note, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }]}
+      <Field
+        label="Details (optional)"
         value={note}
         onChangeText={setNote}
         placeholder="e.g. the amount should be ₹93, not the card limit"
-        placeholderTextColor={colors.textSecondary}
         maxLength={1000}
         multiline
       />
@@ -94,44 +79,19 @@ const ReportParseForm = ({ transaction, onCancel, onSent }: Props) => {
       </Text>
 
       <View style={styles.buttons}>
-        <TouchableOpacity
-          style={[styles.button, styles.cancel, { borderColor: colors.border }]}
-          onPress={onCancel}
-          disabled={sending}
-          accessibilityRole="button"
-        >
-          <Text style={[styles.buttonText, { color: colors.text }]}>Cancel</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.button, { backgroundColor: colors.primary, opacity: reason ? 1 : 0.5 }]}
-          onPress={send}
-          disabled={sending || !reason}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: sending || !reason }}
-        >
-          {sending ? (
-            <ActivityIndicator color={colors.onPrimary} />
-          ) : (
-            <Text style={[styles.buttonText, { color: colors.onPrimary }]}>Send report</Text>
-          )}
-        </TouchableOpacity>
+        <Pill style={styles.button} label="Cancel" kind="soft" onPress={onCancel} disabled={sending} />
+        <Pill style={styles.button} label="Send report" onPress={send} disabled={!reason} busy={sending} />
       </View>
     </ScrollView>
   );
 };
 
 const styles = StyleSheet.create({
-  scroll: { marginTop: 8 },
-  label: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 12, marginBottom: 8 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1 },
-  chipText: { fontSize: 14, fontWeight: '500' },
-  note: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 15, minHeight: 72, textAlignVertical: 'top' },
-  privacy: { fontSize: 12, lineHeight: 17, marginTop: 12 },
-  buttons: { flexDirection: 'row', gap: 10, marginTop: 16, marginBottom: 4 },
-  button: { flex: 1, borderRadius: 10, paddingVertical: 13, alignItems: 'center', justifyContent: 'center' },
-  cancel: { borderWidth: 1 },
-  buttonText: { fontSize: 15, fontWeight: '700' },
+  scroll: { flexGrow: 0, flexShrink: 1 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
+  privacy: { fontSize: 13, lineHeight: 18, marginBottom: 16 },
+  buttons: { flexDirection: 'row', gap: 10 },
+  button: { flex: 1, paddingHorizontal: 12 },
 });
 
 export default ReportParseForm;

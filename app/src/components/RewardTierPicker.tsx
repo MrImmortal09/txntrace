@@ -1,7 +1,9 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView } from 'react-native';
+import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '../theme/ThemeProvider';
 import { RewardProgram, TxnReward, estimateUnits, formatTierRate, formatUnits } from '../services/rewards/engine';
+import { formatMoney } from '../utils/format';
+import { Dialog, Icon, SheetHead, Text } from './ui';
 
 interface Props {
   visible: boolean;
@@ -23,94 +25,73 @@ const RewardTierPicker = ({ visible, program, amount, currentTierId, isExplicit,
 
   const defaultTier = program.tiers.find(t => t.id === program.defaultTierId);
 
-  return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={onClose} />
-        <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.cardShadow }]}>
-          <Text style={[styles.title, { color: colors.text }]}>Reward tier</Text>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Which category did this ₹{amount.toLocaleString('en-IN')} earn under?
-          </Text>
-
-          <ScrollView style={styles.list}>
-            <TouchableOpacity
-              style={[
-                styles.option,
-                { borderColor: !isExplicit ? colors.primary : colors.border },
-                !isExplicit && { backgroundColor: colors.background },
-              ]}
-              onPress={() => onSelect(null)}
-            >
-              <Text style={[styles.optionLabel, { color: colors.text }]}>Auto</Text>
-              <Text style={[styles.optionMeta, { color: colors.textSecondary }]}>
-                Merchant match, else card default{defaultTier ? ` (${defaultTier.label})` : ''}
-              </Text>
-            </TouchableOpacity>
-
-            {program.tiers.map(tier => {
-              const selected = isExplicit && tier.id === currentTierId;
-              const estimate = earnedByTier?.get(tier.id)?.units ?? estimateUnits(program, tier, amount);
-              return (
-                <TouchableOpacity
-                  key={tier.id}
-                  style={[
-                    styles.option,
-                    { borderColor: selected ? colors.primary : colors.border },
-                    selected && { backgroundColor: colors.background },
-                  ]}
-                  onPress={() => onSelect(tier.id)}
-                >
-                  <View style={styles.optionRow}>
-                    <Text style={[styles.optionLabel, styles.flex, { color: colors.text }]}>{tier.label}</Text>
-                    <Text style={[styles.optionEarn, { color: estimate > 0 ? colors.success : colors.textSecondary }]}>
-                      {formatUnits(program, estimate)}
-                    </Text>
-                  </View>
-                  <Text style={[styles.optionMeta, { color: colors.textSecondary }]}>
-                    {formatTierRate(program, tier)}
-                    {tier.minAmount ? ` · min ₹${tier.minAmount}` : ''}
-                    {!selected && !isExplicit && tier.id === currentTierId ? ' · in effect' : ''}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-
-          <TouchableOpacity style={styles.close} onPress={onClose}>
-            <Text style={[styles.closeText, { color: colors.textSecondary }]}>Close</Text>
-          </TouchableOpacity>
-        </View>
+  const option = (key: string, selected: boolean, label: string, meta: string, earned: number | null, onPress: () => void) => (
+    <TouchableOpacity
+      key={key}
+      style={[styles.option, { backgroundColor: colors.field, borderColor: selected ? colors.primary : 'transparent' }]}
+      onPress={onPress}
+      activeOpacity={0.8}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
+    >
+      <View style={styles.flex}>
+        <Text style={[styles.label, { color: colors.text }]}>{label}</Text>
+        <Text style={[styles.meta, { color: colors.textSecondary }]}>{meta}</Text>
       </View>
-    </Modal>
+      {earned !== null ? (
+        <Text style={[styles.earned, { color: earned > 0 ? colors.success : colors.textSecondary }]}>
+          {formatUnits(program, earned)}
+        </Text>
+      ) : null}
+      {selected ? <Icon name="check" color={colors.text} size={18} strokeWidth={2.6} /> : null}
+    </TouchableOpacity>
+  );
+
+  return (
+    <Dialog visible={visible} onClose={onClose}>
+      <SheetHead title="Reward tier" note={`Which category did this ${formatMoney(amount)} earn under?`} onClose={onClose} />
+      <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
+        {option(
+          'auto',
+          !isExplicit,
+          'Auto',
+          `Merchant match, else card default${defaultTier ? ` (${defaultTier.label})` : ''}`,
+          null,
+          () => onSelect(null)
+        )}
+        {program.tiers.map(tier => {
+          const selected = isExplicit && tier.id === currentTierId;
+          const meta = [
+            formatTierRate(program, tier),
+            tier.minAmount ? `min ₹${tier.minAmount}` : null,
+            !isExplicit && tier.id === currentTierId ? 'in effect' : null,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          const earned = earnedByTier?.get(tier.id)?.units ?? estimateUnits(program, tier, amount);
+          return option(tier.id, selected, tier.label, meta, earned, () => onSelect(tier.id));
+        })}
+      </ScrollView>
+    </Dialog>
   );
 };
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.5)' },
-  card: {
-    width: '100%',
-    maxWidth: 420,
-    maxHeight: '80%',
-    borderRadius: 20,
-    padding: 20,
-    shadowOpacity: 0.15,
-    shadowOffset: { width: 0, height: 8 },
-    shadowRadius: 20,
-    elevation: 8,
-  },
-  title: { fontSize: 17, fontWeight: 'bold' },
-  subtitle: { fontSize: 13, marginTop: 4, marginBottom: 12 },
   list: { flexGrow: 0 },
-  option: { borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 8 },
-  optionRow: { flexDirection: 'row', alignItems: 'center' },
-  flex: { flex: 1, marginRight: 8 },
-  optionLabel: { fontSize: 14, fontWeight: '600' },
-  optionEarn: { fontSize: 14, fontWeight: '700' },
-  optionMeta: { fontSize: 12, marginTop: 3 },
-  close: { alignSelf: 'flex-end', paddingVertical: 8, paddingHorizontal: 6, marginTop: 4 },
-  closeText: { fontSize: 15, fontWeight: '600' },
+  flex: { flex: 1 },
+  option: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1.5,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 8,
+  },
+  label: { fontSize: 15, fontWeight: '600' },
+  meta: { fontSize: 13, lineHeight: 18, marginTop: 2 },
+  earned: { fontSize: 15, fontWeight: '700' },
 });
 
 export default RewardTierPicker;

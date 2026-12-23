@@ -1,26 +1,51 @@
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Modal,
-  TextInput,
-  RefreshControl,
-  AppState,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from '@react-navigation/native';
-import Svg, { Rect, Line } from 'react-native-svg';
+import { View, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, useWindowDimensions } from 'react-native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { db } from '../db/schema';
 import { useTheme } from '../theme/ThemeProvider';
-import BankIcon from '../components/BankIcon';
+import { ON_TONE } from '../theme/colors';
+import { categoryLook, formatCategoryName } from '../constants/categories';
 import TransactionDetailModal, { TransactionRow } from '../components/TransactionDetailModal';
+import TransactionItem from '../components/TransactionItem';
 import SmsAccessBanner from '../components/SmsAccessBanner';
-import { checkNewMessages } from '../services/smsIngest';
-
-const CHART_HEIGHT = 140;
+import {
+  Bar,
+  Bars,
+  CardHead,
+  Chip,
+  Donut,
+  DotNumber,
+  Fact,
+  Field,
+  GlassCard,
+  Headline,
+  Icon,
+  IconTile,
+  Meter,
+  Pill,
+  Ring,
+  RoundButton,
+  ScrollScreen,
+  Segmented,
+  SheetPage,
+  Tag,
+  Text,
+  Tile,
+  ToneCard,
+  Water,
+} from '../components/ui';
+import { useReviewQueue } from '../services/reviewQueue';
+import { CreditCard, getCardOverview, loadCreditCards } from '../services/creditCards';
+import { daysUntil } from '../services/rewards/engine';
+import {
+  compareWithPrevious,
+  daysElapsed,
+  spendOverTime,
+  spendsIn,
+  sumOf,
+  totalsByCategory,
+} from '../services/spendInsights';
+import { formatDay, formatMoney, formatWhole, parseStoredDate } from '../utils/format';
 
 export type DatePreset = 'this_month' | 'last_month' | 'last_30_days' | 'this_year' | 'all_time' | 'custom';
 export type SortOption = 'category' | 'date' | 'amount';
@@ -31,45 +56,36 @@ interface DateRange {
   label: string;
 }
 
-const getCategoryIcon = (category?: string | null): string => {
-  const cat = (category || '').toLowerCase().trim();
-  if (cat.includes('food') || cat.includes('dining') || cat.includes('restaurant') || cat.includes('cafe')) return '🍽️';
-  if (cat.includes('shopping') || cat.includes('retail') || cat.includes('store') || cat.includes('amazon')) return '🛍️';
-  if (cat.includes('transport') || cat.includes('travel') || cat.includes('cab') || cat.includes('uber') || cat.includes('metro')) return '🚗';
-  if (cat.includes('bill') || cat.includes('utility') || cat.includes('electricity') || cat.includes('recharge')) return '📄';
-  if (cat.includes('rent') || cat.includes('house') || cat.includes('flat')) return '🏠';
-  if (cat.includes('health') || cat.includes('med') || cat.includes('doctor')) return '💊';
-  if (cat.includes('entertain') || cat.includes('movie') || cat.includes('show')) return '🎬';
-  if (cat.includes('grocer')) return '🛒';
-  return '📦';
-};
+interface FriendBalance {
+  contact_id: string;
+  contact_name: string;
+  net: number;
+}
 
-const formatCategoryName = (category?: string | null): string => {
-  if (!category || !category.trim()) return 'Other';
-  const c = category.trim();
-  return c.charAt(0).toUpperCase() + c.slice(1);
-};
+interface CardDue {
+  card: CreditCard;
+  toPay: number;
+  dueDate: Date;
+}
 
-const parseTxnDate = (dateStr?: string | null): Date | null => {
-  if (!dateStr) return null;
-  try {
-    const cleanDate = dateStr.includes(' ') && !dateStr.includes('T') ? dateStr.replace(' ', 'T') : dateStr;
-    const d = new Date(cleanDate);
-    return isNaN(d.getTime()) ? null : d;
-  } catch {
-    return null;
-  }
-};
+const PRESETS: { value: DatePreset; label: string }[] = [
+  { value: 'this_month', label: 'This month' },
+  { value: 'last_month', label: 'Last month' },
+  { value: 'last_30_days', label: 'Last 30 days' },
+  { value: 'this_year', label: 'This year' },
+  { value: 'all_time', label: 'All time' },
+];
 
-const formatTxnDate = (dateStr?: string | null): string => {
-  const d = parseTxnDate(dateStr);
-  if (!d) return dateStr || '';
-  try {
-    return `${d.toLocaleDateString([], { day: '2-digit', month: 'short' })} · ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-  } catch {
-    return dateStr || '';
-  }
-};
+const SORTS: { value: SortOption; label: string; accessibilityLabel: string }[] = [
+  { value: 'category', label: 'Category', accessibilityLabel: 'Sort by Category' },
+  { value: 'date', label: 'Newest', accessibilityLabel: 'Sort by Date' },
+  { value: 'amount', label: 'Biggest', accessibilityLabel: 'Sort by Amount' },
+];
+
+// A year of spends is too many rows to draw at once.
+const PAGE = 40;
+
+const rowsOf = (res: any): any[] => res?.rows?._array || res?.rows || [];
 
 const formatShortDate = (d: Date): string => {
   return `${d.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' })}`;
@@ -89,17 +105,27 @@ const buildMonthRange = (year: number, month: number): DateRange => {
   return { startDate: start, endDate: end, label };
 };
 
+const categoryNameOf = (spend: { category: string | null }) => formatCategoryName(spend.category);
+
 const HomeScreen = () => {
   const { colors } = useTheme();
+  const navigation = useNavigation<any>();
+  const { width } = useWindowDimensions();
+  const { txns: waiting, loads, refresh } = useReviewQueue();
 
   // Dashboard state
-  const [owedTotal, setOwedTotal] = useState(0);
+  const [friends, setFriends] = useState<FriendBalance[]>([]);
+  const [dues, setDues] = useState<CardDue[]>([]);
+  const [hasCards, setHasCards] = useState(false);
   const [allMineSpends, setAllMineSpends] = useState<TransactionRow[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedTxn, setSelectedTxn] = useState<TransactionRow | null>(null);
 
   // Sorting state (default 'category' as requested)
   const [sortBy, setSortBy] = useState<SortOption>('category');
+  // Tapping a category narrows the list below to it.
+  const [pickedCategory, setPickedCategory] = useState<string | null>(null);
+  const [shown, setShown] = useState(PAGE);
 
   // Date navigation & adjustment state
   const now = useMemo(() => new Date(), []);
@@ -114,6 +140,7 @@ const HomeScreen = () => {
 
   // Date adjustment modal visibility
   const [dateModalVisible, setDateModalVisible] = useState(false);
+  const [datesWrong, setDatesWrong] = useState(false);
 
   // Compute current effective DateRange
   const effectiveDateRange = useMemo<DateRange>(() => {
@@ -141,12 +168,11 @@ const HomeScreen = () => {
     if (activePreset === 'last_30_days') {
       const today = new Date();
       const end = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59, 999);
-      const start = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000);
-      start.setHours(0, 0, 0, 0);
+      const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29);
       return {
         startDate: start,
         endDate: end,
-        label: 'Last 30 Days',
+        label: 'Last 30 days',
       };
     }
 
@@ -156,7 +182,7 @@ const HomeScreen = () => {
       return {
         startDate: start,
         endDate: end,
-        label: `Year ${curYear}`,
+        label: `${curYear}`,
       };
     }
 
@@ -164,7 +190,7 @@ const HomeScreen = () => {
       return {
         startDate: new Date(1970, 0, 1),
         endDate: new Date(2099, 11, 31),
-        label: 'All Time',
+        label: 'All time',
       };
     }
 
@@ -181,134 +207,92 @@ const HomeScreen = () => {
     );
   }, [activePreset, navYear, navMonth]);
 
-  // Load dashboard data: Owed to you + My spends (reviewed = 1, type = debit, not split)
+  // Each card on the dashboard loads on its own, so one failing leaves the rest.
   const loadDashboardData = useCallback(async () => {
-    try {
-      // 1. Owed to you
-      const splitRes = await db.execute('SELECT SUM(amount_owed) as total FROM splits WHERE settled = 0');
-      const splitRows: any = splitRes.rows;
-      const splitArray = splitRows?._array || splitRows || [];
-      const totalOwed = splitArray[0]?.total || 0;
-      setOwedTotal(totalOwed);
-
-      // 2. All spends marked as mine (debits, reviewed = 1, not split with friends)
-      const spendsRes = await db.execute(`
+    const part = async (name: string, load: () => Promise<void>) => {
+      try {
+        await load();
+      } catch (error) {
+        console.error(`Failed to load dashboard ${name}`, error);
+      }
+    };
+    await Promise.all([
+      // All spends marked as mine (debits, reviewed = 1, not split with friends)
+      part('spends', async () => {
+        const res = await db.execute(`
         SELECT * FROM transactions 
         WHERE type = 'debit' 
           AND reviewed = 1 
           AND id NOT IN (SELECT transaction_id FROM splits)
         ORDER BY date DESC
       `);
-      const spendRows: any = spendsRes.rows;
-      const items: TransactionRow[] = spendRows?._array || spendRows || [];
-      setAllMineSpends(items);
-    } catch (error) {
-      console.error('Failed to load dashboard data', error);
-    }
+        setAllMineSpends(rowsOf(res));
+      }),
+      // Net of what they owe and what you owe them, as on the Friends tab.
+      part('friends', async () => {
+        const res = await db.execute(`
+        SELECT contact_id, MAX(contact_name) as contact_name, SUM(amount) as net FROM (
+          SELECT contact_id, contact_name, amount_owed as amount FROM splits WHERE settled = 0
+          UNION ALL
+          SELECT contact_id, contact_name, -unapplied_amount as amount FROM settlements WHERE unapplied_amount > 0
+        ) GROUP BY contact_id
+      `);
+        setFriends(rowsOf(res).filter((f: FriendBalance) => Math.abs(f.net) >= 0.01));
+      }),
+      part('card dues', async () => {
+        const cards = await loadCreditCards();
+        const overviews = await Promise.all(cards.map(getCardOverview));
+        setHasCards(cards.length > 0);
+        setDues(
+          cards
+            .flatMap((card, i) => {
+              const overview = overviews[i];
+              return overview && overview.toPay > 0 ? [{ card, toPay: overview.toPay, dueDate: overview.dueDate }] : [];
+            })
+            .sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime())
+        );
+      }),
+    ]);
   }, []);
 
+  // `loads` goes up when the review queue is re-read, which is also when new
+  // bank messages have been picked up.
   useFocusEffect(
     useCallback(() => {
-      checkNewMessages().then(loadDashboardData);
-    }, [loadDashboardData])
+      loadDashboardData();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [loadDashboardData, loads])
   );
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', nextState => {
-      if (nextState === 'active') {
-        checkNewMessages().then(loadDashboardData);
-      }
-    });
-    return () => {
-      subscription.remove();
-    };
-  }, [loadDashboardData]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await checkNewMessages();
+    await refresh();
     await loadDashboardData();
     setRefreshing(false);
-  }, [loadDashboardData]);
+  }, [refresh, loadDashboardData]);
 
-  // Filter spends by effective date range
-  const filteredSpends = useMemo(() => {
-    const startTime = effectiveDateRange.startDate.getTime();
-    const endTime = effectiveDateRange.endDate.getTime();
+  const periodSpends = useMemo(() => spendsIn(allMineSpends, effectiveDateRange), [allMineSpends, effectiveDateRange]);
+  const total = useMemo(() => sumOf(periodSpends), [periodSpends]);
+  const categories = useMemo(() => totalsByCategory(periodSpends), [periodSpends]);
+  const comparison = useMemo(
+    () => (activePreset === 'all_time' ? null : compareWithPrevious(allMineSpends, effectiveDateRange)),
+    [allMineSpends, effectiveDateRange, activePreset]
+  );
+  const overTime = useMemo(() => spendOverTime(periodSpends, effectiveDateRange), [periodSpends, effectiveDateRange]);
 
-    return allMineSpends.filter(item => {
-      const d = parseTxnDate(item.date);
-      if (!d) return false;
-      const t = d.getTime();
-      return t >= startTime && t <= endTime;
-    });
-  }, [allMineSpends, effectiveDateRange]);
+  // A category picked last month may not exist in this one.
+  const category = categories.some(c => c.category === pickedCategory) ? pickedCategory : null;
+  useEffect(() => setShown(PAGE), [effectiveDateRange, sortBy, category]);
 
-  // Compute total spent in filtered period
-  const totalPeriodSpend = useMemo(() => {
-    return filteredSpends.reduce((sum, item) => sum + (item.amount || 0), 0);
-  }, [filteredSpends]);
-
-  // Compute category chart data for filtered period
-  const chartData = useMemo(() => {
-    const categoryTotals: Record<string, number> = {};
-    for (const item of filteredSpends) {
-      const cat = formatCategoryName(item.category);
-      categoryTotals[cat] = (categoryTotals[cat] || 0) + (item.amount || 0);
-    }
-
-    const chartColors = [colors.primary, colors.accent, '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#84CC16'];
-    return Object.entries(categoryTotals).map(([label, value], index) => ({
-      label,
-      value,
-      frontColor: chartColors[index % chartColors.length],
-    }));
-  }, [filteredSpends, colors]);
-
-  // Group / Sort spends based on sortBy
-  const groupedSpendsByCategory = useMemo(() => {
-    const groupsMap: Record<string, { category: string; icon: string; total: number; txns: TransactionRow[] }> = {};
-
-    for (const item of filteredSpends) {
-      const catName = formatCategoryName(item.category);
-      if (!groupsMap[catName]) {
-        groupsMap[catName] = {
-          category: catName,
-          icon: getCategoryIcon(item.category),
-          total: 0,
-          txns: [],
-        };
-      }
-      groupsMap[catName].total += item.amount || 0;
-      groupsMap[catName].txns.push(item);
-    }
-
-    // Sort categories alphabetically
-    return Object.values(groupsMap).sort((a, b) => a.category.localeCompare(b.category));
-  }, [filteredSpends]);
-
-  const sortedSpends = useMemo(() => {
-    const items = [...filteredSpends];
-    if (sortBy === 'date') {
-      return items.sort((a, b) => {
-        const dateA = parseTxnDate(a.date)?.getTime() || 0;
-        const dateB = parseTxnDate(b.date)?.getTime() || 0;
-        return dateB - dateA;
-      });
-    }
-    if (sortBy === 'amount') {
-      return items.sort((a, b) => (b.amount || 0) - (a.amount || 0));
-    }
-    // sortBy === 'category'
-    return items.sort((a, b) => {
-      const catA = (a.category || 'other').toLowerCase();
-      const catB = (b.category || 'other').toLowerCase();
-      if (catA !== catB) return catA.localeCompare(catB);
-      const dateA = parseTxnDate(a.date)?.getTime() || 0;
-      const dateB = parseTxnDate(b.date)?.getTime() || 0;
-      return dateB - dateA;
-    });
-  }, [filteredSpends, sortBy]);
+  const listed = useMemo(() => {
+    const byDate = (a: TransactionRow, b: TransactionRow) =>
+      (parseStoredDate(b.date)?.getTime() || 0) - (parseStoredDate(a.date)?.getTime() || 0);
+    const items = category ? periodSpends.filter(s => categoryNameOf(s) === category) : [...periodSpends];
+    if (sortBy === 'date') return items.sort(byDate);
+    if (sortBy === 'amount') return items.sort((a, b) => (b.amount || 0) - (a.amount || 0));
+    const order = new Map(categories.map((c, i) => [c.category, i]));
+    return items.sort((a, b) => order.get(categoryNameOf(a))! - order.get(categoryNameOf(b))! || byDate(a, b));
+  }, [periodSpends, category, categories, sortBy]);
 
   // Month navigation handlers
   const handlePrevMonth = () => {
@@ -350,440 +334,445 @@ const HomeScreen = () => {
     setDateModalVisible(false);
   };
 
+  const openDates = () => {
+    setDatesWrong(false);
+    setDateModalVisible(true);
+  };
+
   const applyCustomDates = () => {
-    const startParts = customStartInput.split('-').map(Number);
-    const endParts = customEndInput.split('-').map(Number);
-
-    if (startParts.length === 3 && endParts.length === 3) {
-      const start = new Date(startParts[0], startParts[1] - 1, startParts[2], 0, 0, 0, 0);
-      const end = new Date(endParts[0], endParts[1] - 1, endParts[2], 23, 59, 59, 999);
-
-      if (!isNaN(start.getTime()) && !isNaN(end.getTime()) && start <= end) {
-        setCustomRange({ start, end });
-        setActivePreset('custom');
-        setDateModalVisible(false);
-        return;
-      }
+    const start = parseStoredDate(`${customStartInput.trim()}T00:00:00`);
+    const end = parseStoredDate(`${customEndInput.trim()}T23:59:59.999`);
+    if (!start || !end || start > end) {
+      setDatesWrong(true);
+      return;
     }
-    // Fallback if invalid
-    applyPreset('this_month');
+    setCustomRange({ start, end });
+    setActivePreset('custom');
+    setDateModalVisible(false);
   };
 
-  // Render individual transaction row
-  const renderTxnItem = (item: TransactionRow) => {
-    const hasNote = Boolean(item.note && item.note.trim().length > 0);
-    // If note is present, show the note NOT merchant name or txn data. Clicking opens detail modal.
-    const displayTitle = hasNote ? item.note!.trim() : (item.merchant_raw || item.bank || 'Spend');
+  // Still has days to come after today.
+  const running = daysElapsed(effectiveDateRange) < daysElapsed(effectiveDateRange, effectiveDateRange.endDate);
+  const includesToday = effectiveDateRange.startDate <= new Date() && effectiveDateRange.endDate >= new Date();
+  const elapsed = activePreset === 'all_time' && periodSpends.length
+    ? daysElapsed({ startDate: parseStoredDate(periodSpends[periodSpends.length - 1].date) || now, endDate: now })
+    : daysElapsed(effectiveDateRange);
+  const perDay = elapsed > 0 ? total / elapsed : 0;
+  const biggest = periodSpends.reduce<TransactionRow | null>((best, s) => (!best || s.amount > best.amount ? s : best), null);
+  const today = sumOf(periodSpends.filter(s => parseStoredDate(s.date)?.toDateString() === new Date().toDateString()));
+  const owedToYou = friends.reduce((sum, f) => sum + Math.max(0, f.net), 0);
+  const youOwe = friends.reduce((sum, f) => sum + Math.max(0, -f.net), 0);
+  const totalDue = dues.reduce((sum, d) => sum + d.toPay, 0);
+  const top = categories[0];
 
-    return (
-      <TouchableOpacity
-        key={item.id}
-        style={[styles.txnCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
-        onPress={() => setSelectedTxn(item)}
-        activeOpacity={0.7}
-        accessibilityRole="button"
-        accessibilityLabel={`Spend: ${displayTitle}, ₹${item.amount.toFixed(2)}`}
-      >
-        <View style={styles.txnLeft}>
-          <BankIcon bank={item.bank} size={36} />
-          <View style={styles.txnContent}>
-            <View style={styles.titleRow}>
-              {hasNote && (
-                <View style={[styles.notePill, { backgroundColor: colors.primary + '18' }]}>
-                  <Text style={[styles.notePillText, { color: colors.primary }]}>📝</Text>
-                </View>
-              )}
-              <Text
-                style={[
-                  styles.txnTitle,
-                  { color: colors.text },
-                  hasNote && styles.txnTitleNote,
-                ]}
-                numberOfLines={2}
-              >
-                {displayTitle}
-              </Text>
-            </View>
+  const period =
+    activePreset === 'this_year'
+      ? 'this year'
+      : activePreset === 'all_time'
+        ? 'in all'
+        : activePreset === 'last_30_days'
+          ? 'in 30 days'
+          : activePreset === 'custom'
+            ? 'in these dates'
+            : `in ${effectiveDateRange.startDate.toLocaleString([], { month: 'long' })}`;
 
-            <View style={styles.txnMetaRow}>
-              <Text style={[styles.txnDate, { color: colors.textSecondary }]}>
-                {formatTxnDate(item.date)}
-              </Text>
-              {item.category ? (
-                <View style={[styles.categoryTag, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                  <Text style={[styles.categoryTagText, { color: colors.textSecondary }]}>
-                    {getCategoryIcon(item.category)} {formatCategoryName(item.category)}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-          </View>
-        </View>
+  const difference = comparison ? total - comparison.byNow : 0;
+  // Within a couple of percent reads as the same.
+  const level = !!comparison && Math.abs(difference) <= comparison.byNow * 0.02;
+  const spendCount = `${periodSpends.length} ${periodSpends.length === 1 ? 'spend' : 'spends'}`;
 
-        <View style={styles.txnRight}>
-          <Text style={[styles.txnAmount, { color: colors.danger }]}>
-            -₹{item.amount.toFixed(2)}
-          </Text>
-        </View>
-      </TouchableOpacity>
-    );
-  };
+  // The total is in the card below, so the headline says how it's going.
+  const title =
+    total <= 0
+      ? `Nothing spent ${period}.`
+      : !comparison
+        ? `${spendCount} ${period}.`
+        : level
+          ? `Level with ${comparison.label}${running ? ' so far' : ''}.`
+          : running
+            ? `${difference > 0 ? 'Over' : 'Under'} ${comparison.label} so far.`
+            : `${difference > 0 ? 'More' : 'Less'} than ${comparison.label}.`;
+  const remark = !top
+    ? waiting.length > 0
+      ? 'Some are waiting in Review.'
+      : 'New ones show up here.'
+    : top.share >= 0.5
+      ? `Most of it on ${top.category.toLowerCase()}.`
+      : `${top.category} takes the most.`;
+  const facts: Fact[] =
+    comparison && total > 0
+      ? [
+          {
+            parts: [
+              '',
+              formatWhole(difference),
+              ` ${difference > 0 ? 'more' : 'less'} than ${running ? 'this time in ' : comparison.dated ? 'in ' : ''}${comparison.label}`,
+            ],
+          },
+        ]
+      : [];
+
+  const bars: Bar[] = overTime.buckets.map(b => ({
+    key: b.key,
+    value: b.value,
+    future: b.future,
+    tick:
+      overTime.size === 'day'
+        ? String(b.start.getDate())
+        : b.start.toLocaleDateString('en-IN', overTime.size === 'week' ? { day: 'numeric', month: 'short' } : { month: 'short' }),
+    title:
+      overTime.size === 'month'
+        ? b.start.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
+        : overTime.size === 'week'
+          ? `Week of ${b.start.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`
+          : b.start.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
+  }));
+  const peak = overTime.buckets.reduce((best, b) => (b.value > best ? b.value : best), 0);
+  const quiet = overTime.buckets.filter(b => !b.future && b.value === 0).length;
+  const unit = overTime.size;
+
+  const picked = category ? categories.find(c => c.category === category) : null;
+  const visible = listed.slice(0, shown);
+
+  const openCard = (card: CreditCard) =>
+    navigation.navigate('Cards', { screen: 'CardDetail', params: { cardId: card.id, title: card.name }, initial: false });
 
   return (
-    // No bottom edge: the tab bar below already pads for the home indicator,
-    // so padding here too left a fixed empty strip above it.
-    <SafeAreaView edges={['top', 'left', 'right']} style={[styles.container, { backgroundColor: colors.background }]}>
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
+    <>
+      <ScrollScreen
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.text} />}
       >
-        <View style={styles.headerBar}>
-          <Text style={[styles.header, { color: colors.text }]}>Dashboard</Text>
-        </View>
+        <Headline
+          eyebrow={new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}
+          badge={
+            waiting.length > 0 ? (
+              <TouchableOpacity
+                style={[styles.status, { backgroundColor: colors.glassStrong }]}
+                onPress={() => navigation.navigate('Review')}
+                activeOpacity={0.8}
+                hitSlop={{ top: 8, bottom: 8 }}
+                accessibilityRole="button"
+              >
+                <Text style={[styles.statusText, { color: colors.text }]} maxFontSizeMultiplier={1.3}>
+                  {waiting.length} to review
+                </Text>
+                <Icon name="arrow-right" color={colors.text} size={15} />
+              </TouchableOpacity>
+            ) : undefined
+          }
+          action={<RoundButton icon="settings" onPress={() => navigation.navigate('Settings')} accessibilityLabel="Settings" />}
+          title={title}
+          remark={remark}
+          facts={facts}
+        />
 
-        <SmsAccessBanner style={styles.smsBanner} />
+        <SmsAccessBanner />
 
-        {/* Date Navigation & Range Control */}
-        <View style={[styles.dateNavCard, { backgroundColor: colors.surface, shadowColor: colors.cardShadow, borderColor: colors.border }]}>
+        <View style={[styles.period, { backgroundColor: colors.glassStrong, borderColor: colors.edge }]}>
+          <RoundButton icon="chevron-left" onPress={handlePrevMonth} accessibilityLabel="Previous month" size={44} />
           <TouchableOpacity
-            style={[styles.dateNavBtn, { borderColor: colors.border }]}
-            onPress={handlePrevMonth}
-            accessibilityLabel="Previous month"
-          >
-            <Text style={[styles.dateNavBtnText, { color: colors.text }]}>‹</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.dateNavCenter}
-            onPress={() => setDateModalVisible(true)}
+            style={styles.periodCenter}
+            onPress={openDates}
             activeOpacity={0.7}
-            accessibilityLabel="Adjust dates"
+            accessibilityRole="button"
+            accessibilityLabel={`${effectiveDateRange.label}. Adjust dates`}
           >
-            <View style={styles.dateNavTitleRow}>
-              <Text style={[styles.dateNavTitle, { color: colors.text }]} numberOfLines={1}>
-                {effectiveDateRange.label}
-              </Text>
-              <View style={[styles.adjustPill, { backgroundColor: colors.primary + '18' }]}>
-                <Svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={colors.primary} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <Rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                  <Line x1="16" y1="2" x2="16" y2="6" />
-                  <Line x1="8" y1="2" x2="8" y2="6" />
-                  <Line x1="3" y1="10" x2="21" y2="10" />
-                </Svg>
-                <Text style={[styles.adjustPillText, { color: colors.primary }]}>Adjust</Text>
-              </View>
-            </View>
-            <Text style={[styles.dateNavRangeText, { color: colors.textSecondary }]}>
-              {formatShortDate(effectiveDateRange.startDate)} – {formatShortDate(effectiveDateRange.endDate)}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.dateNavBtn, { borderColor: colors.border }]}
-            onPress={handleNextMonth}
-            accessibilityLabel="Next month"
-          >
-            <Text style={[styles.dateNavBtnText, { color: colors.text }]}>›</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Reset to Current Month Shortcut */}
-        {!isCurrentMonth && (
-          <TouchableOpacity
-            style={[styles.resetMonthBar, { backgroundColor: colors.surface, borderColor: colors.border }]}
-            onPress={handleResetCurrentMonth}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.resetMonthText, { color: colors.primary }]}>
-              ↺ Back to Current Month
-            </Text>
-          </TouchableOpacity>
-        )}
-
-        {/* Summary Cards: My Spends & Owed to you */}
-        <View style={styles.summaryGrid}>
-          <View style={[styles.spendSummaryCard, { backgroundColor: colors.surface, shadowColor: colors.cardShadow, borderColor: colors.border }]}>
-            <Text style={[styles.spendSummaryLabel, { color: colors.textSecondary }]}>
-              My Spends
-            </Text>
-            <Text style={[styles.spendSummaryAmount, { color: colors.danger }]} numberOfLines={1} adjustsFontSizeToFit>
-              ₹{totalPeriodSpend.toFixed(2)}
-            </Text>
-            <Text style={[styles.spendSummaryMeta, { color: colors.textSecondary }]}>
-              {filteredSpends.length} {filteredSpends.length === 1 ? 'spend' : 'spends'}
-            </Text>
-          </View>
-
-          <View style={[styles.owedCard, { backgroundColor: colors.primary, shadowColor: colors.primary }]}>
-            <Text style={styles.owedLabel}>Owed to you</Text>
-            <Text style={styles.owedAmount} numberOfLines={1} adjustsFontSizeToFit>
-              ₹{owedTotal.toFixed(2)}
-            </Text>
-            <Text style={styles.owedMeta}>Friend balances</Text>
-          </View>
-        </View>
-
-        {/* Spend by Category Chart */}
-        <View style={[styles.chartCard, { backgroundColor: colors.surface, shadowColor: colors.cardShadow, borderColor: colors.border }]}>
-          <View style={styles.chartHeader}>
-            <Text style={[styles.chartTitle, { color: colors.text }]}>Spend by Category</Text>
-            <Text style={[styles.chartPeriod, { color: colors.textSecondary }]}>
+            <Icon name="calendar" color={colors.text} size={17} />
+            <Text style={[styles.periodText, { color: colors.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
               {effectiveDateRange.label}
             </Text>
-          </View>
-
-          {chartData.length > 0 ? (
-            <View style={styles.barChartContainer}>
-              {chartData.map((item, i) => {
-                const maxValue = Math.max(...chartData.map(d => d.value), 1);
-                const barHeight = Math.max((item.value / maxValue) * CHART_HEIGHT, 6);
-                return (
-                  <View key={i} style={styles.barColumn}>
-                    <Text style={[styles.barValue, { color: colors.textSecondary }]} numberOfLines={1}>
-                      ₹{item.value.toFixed(0)}
-                    </Text>
-                    <View style={styles.barTrack}>
-                      <View style={[styles.bar, { height: barHeight, backgroundColor: item.frontColor }]} />
-                    </View>
-                    <Text style={[styles.barLabel, { color: colors.textSecondary }]} numberOfLines={1}>
-                      {item.label}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-          ) : (
-            <Text style={[styles.emptyChart, { color: colors.textSecondary }]}>
-              No spends recorded for this period.
-            </Text>
-          )}
+            <Icon name="chevron-down" color={colors.textSecondary} size={16} />
+          </TouchableOpacity>
+          <RoundButton icon="chevron-right" onPress={handleNextMonth} accessibilityLabel="Next month" size={44} />
         </View>
-
-        {/* My Spends List Section */}
-        <View style={styles.spendsSection}>
-          <View style={styles.spendsSectionHeader}>
-            <View>
-              <Text style={[styles.spendsSectionTitle, { color: colors.text }]}>
-                All Spends (Mine)
-              </Text>
-              <Text style={[styles.spendsSectionSub, { color: colors.textSecondary }]}>
-                {filteredSpends.length} {filteredSpends.length === 1 ? 'transaction' : 'transactions'}
-              </Text>
-            </View>
-
-            {/* Sort Controls */}
-            <View style={styles.sortToggleRow}>
-              <TouchableOpacity
-                style={[
-                  styles.sortBtn,
-                  sortBy === 'category'
-                    ? [styles.sortBtnActive, { backgroundColor: colors.primary }]
-                    : [styles.sortBtnInactive, { borderColor: colors.border, backgroundColor: colors.surface }],
-                ]}
-                onPress={() => setSortBy('category')}
-                accessibilityRole="button"
-                accessibilityLabel="Sort by Category"
-              >
-                <Text style={[styles.sortBtnText, sortBy === 'category' ? styles.textWhite : { color: colors.textSecondary }]}>
-                  Category
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.sortBtn,
-                  sortBy === 'date'
-                    ? [styles.sortBtnActive, { backgroundColor: colors.primary }]
-                    : [styles.sortBtnInactive, { borderColor: colors.border, backgroundColor: colors.surface }],
-                ]}
-                onPress={() => setSortBy('date')}
-                accessibilityRole="button"
-                accessibilityLabel="Sort by Date"
-              >
-                <Text style={[styles.sortBtnText, sortBy === 'date' ? styles.textWhite : { color: colors.textSecondary }]}>
-                  Date ↓
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.sortBtn,
-                  sortBy === 'amount'
-                    ? [styles.sortBtnActive, { backgroundColor: colors.primary }]
-                    : [styles.sortBtnInactive, { borderColor: colors.border, backgroundColor: colors.surface }],
-                ]}
-                onPress={() => setSortBy('amount')}
-                accessibilityRole="button"
-                accessibilityLabel="Sort by Amount"
-              >
-                <Text style={[styles.sortBtnText, sortBy === 'amount' ? styles.textWhite : { color: colors.textSecondary }]}>
-                  Amount ↓
-                </Text>
-              </TouchableOpacity>
-            </View>
+        {!isCurrentMonth && (
+          <View style={styles.reset}>
+            <Pill label="Back to this month" icon="rotate-ccw" kind="soft" small onPress={handleResetCurrentMonth} />
           </View>
+        )}
 
-          {/* Transactions List */}
-          {filteredSpends.length === 0 ? (
-            <View style={[styles.emptyBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <Text style={[styles.emptyBoxTitle, { color: colors.text }]}>No Spends in this Period</Text>
-              <Text style={[styles.emptyBoxSub, { color: colors.textSecondary }]}>
-                Spends marked as mine during review or daily triage will appear here.
+        <ToneCard tone="blue" underlay={comparison ? <Water level={total / comparison.total} /> : null}>
+          <CardHead
+            icon="gauge"
+            title="My spends"
+            onTone
+            right={comparison && total > 0 ? <Tag kind="white" label={spendCount} /> : undefined}
+          />
+          <View style={styles.heroRow}>
+            <View style={styles.flex}>
+              <DotNumber value={formatWhole(total)} color={ON_TONE.text} maxWidth={width - (comparison ? 204 : 72)} />
+              <Text style={styles.heroNote}>
+                {comparison ? `against ${formatWhole(comparison.total)} ${comparison.dated ? 'in ' : ''}${comparison.label}` : effectiveDateRange.label}
               </Text>
             </View>
-          ) : sortBy === 'category' ? (
-            /* Grouped by Category */
-            groupedSpendsByCategory.map(group => (
-              <View key={group.category} style={styles.categoryBlock}>
-                <View style={[styles.categoryHeader, { backgroundColor: colors.background }]}>
-                  <View style={styles.categoryHeaderLeft}>
-                    <Text style={styles.categoryHeaderIcon}>{group.icon}</Text>
-                    <Text style={[styles.categoryHeaderTitle, { color: colors.text }]}>
-                      {group.category}
-                    </Text>
-                    <View style={[styles.categoryCountBadge, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                      <Text style={[styles.categoryCountText, { color: colors.textSecondary }]}>
-                        {group.txns.length}
+            {comparison ? (
+              <Ring
+                value={total / comparison.total}
+                label={`${Math.round((total / comparison.total) * 100)}%`}
+                caption={comparison.dated ? `of ${comparison.short}` : 'of that'}
+              />
+            ) : null}
+          </View>
+          <View style={styles.tiles}>
+            <Tile label="A day" value={formatWhole(perDay)} />
+            <Tile label="Biggest" value={biggest ? formatWhole(biggest.amount) : '₹0'} />
+            {includesToday ? <Tile label="Today" value={formatWhole(today)} /> : null}
+          </View>
+        </ToneCard>
+
+        <GlassCard>
+          <CardHead
+            icon="calendar-clock"
+            title="Coming up"
+            note={
+              dues.length > 0
+                ? `${formatMoney(totalDue)} to pay on ${dues.length} ${dues.length === 1 ? 'card' : 'cards'}`
+                : hasCards
+                  ? 'No card bills waiting to be paid.'
+                  : 'Add a credit card to see what’s due, and when.'
+            }
+          />
+          {dues.map(({ card, toPay, dueDate }, i) => {
+            const days = daysUntil(dueDate);
+            const next = i === 0;
+            return (
+              <TouchableOpacity
+                key={card.id}
+                style={[styles.due, next && [styles.dueNext, { backgroundColor: colors.glassStrong }]]}
+                onPress={() => openCard(card)}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={`${card.name}, ${formatMoney(toPay)}, due ${formatDay(dueDate)}`}
+              >
+                <View style={styles.dueWhen}>
+                  {next || days < 0 ? (
+                    <View style={[styles.dueChip, { backgroundColor: days < 0 ? colors.danger : colors.primary }]}>
+                      <Text style={[styles.dueChipText, { color: colors.onPrimary }]} numberOfLines={1} maxFontSizeMultiplier={1.2}>
+                        {days < 0 ? 'Overdue' : days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `${days} days`}
                       </Text>
                     </View>
-                  </View>
-                  <Text style={[styles.categoryHeaderTotal, { color: colors.danger }]}>
-                    -₹{group.total.toFixed(2)}
-                  </Text>
+                  ) : (
+                    <Text style={[styles.dueDate, { color: colors.textSecondary }]}>{formatDay(dueDate)}</Text>
+                  )}
                 </View>
-                {group.txns.map(renderTxnItem)}
-              </View>
-            ))
-          ) : (
-            /* Plain sorted by Date or Amount */
-            sortedSpends.map(renderTxnItem)
-          )}
-        </View>
-      </ScrollView>
+                <View style={styles.flex}>
+                  <Text style={[styles.rowTitle, { color: colors.text }]} numberOfLines={2}>{card.name}</Text>
+                  {next || days < 0 ? (
+                    <Text style={[styles.rowMeta, { color: colors.textSecondary }]}>{formatDay(dueDate)}</Text>
+                  ) : null}
+                </View>
+                <Text style={[styles.rowAmount, { color: colors.text }]}>{formatMoney(toPay)}</Text>
+                <Icon name="chevron-right" color={colors.textSecondary} size={18} />
+              </TouchableOpacity>
+            );
+          })}
+          {dues.length === 0 ? (
+            <Pill
+              label={hasCards ? 'See your cards' : 'Add a card'}
+              icon="credit-card"
+              kind="soft"
+              onPress={() => navigation.navigate('Cards')}
+            />
+          ) : null}
+        </GlassCard>
 
-      {/* Date Adjustment Modal */}
-      <Modal visible={dateModalVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setDateModalVisible(false)}>
-        <SafeAreaView style={[styles.modalSafe, { backgroundColor: colors.background }]}>
-          <View style={[styles.modalHeader, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>
-            <Text style={[styles.modalTitle, { color: colors.text }]}>Adjust Spending Period</Text>
-            <TouchableOpacity onPress={() => setDateModalVisible(false)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Text style={[styles.modalCloseText, { color: colors.primary }]}>Done</Text>
-            </TouchableOpacity>
+        <GlassCard>
+          <CardHead
+            icon="chart-pie"
+            title="Where it goes"
+            right={category ? <Pill label="Show all" kind="soft" small icon="x" onPress={() => setPickedCategory(null)} /> : undefined}
+          />
+          {categories.length > 0 ? (
+            <>
+              <View style={styles.donut}>
+                <Donut
+                  slices={categories.map(c => ({ key: c.category, value: c.total, color: categoryLook(c.category).color }))}
+                  selected={category}
+                >
+                  <Text style={[styles.donutTotal, { color: colors.text }]} maxFontSizeMultiplier={1.1}>
+                    {Math.round((picked || top).share * 100)}%
+                  </Text>
+                  <Text style={[styles.donutNote, { color: colors.textSecondary }]} maxFontSizeMultiplier={1.1}>
+                    on {(picked || top).category.toLowerCase()}
+                  </Text>
+                </Donut>
+              </View>
+              {categories.map(c => {
+                const look = categoryLook(c.category);
+                return (
+                  <TouchableOpacity
+                    key={c.category}
+                    style={[styles.category, category === c.category && { backgroundColor: colors.glassStrong }]}
+                    onPress={() => setPickedCategory(category === c.category ? null : c.category)}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: category === c.category }}
+                    accessibilityLabel={`${c.category}, ${formatMoney(c.total)}, ${Math.round(c.share * 100)} percent, ${c.count} ${c.count === 1 ? 'spend' : 'spends'}`}
+                  >
+                    <IconTile icon={look.icon} color={look.color} size={34} />
+                    <View style={styles.flex}>
+                      <View style={styles.categoryLine}>
+                        <Text style={[styles.rowTitle, styles.flex, { color: colors.text }]} numberOfLines={1}>{c.category}</Text>
+                        <Text style={[styles.rowAmount, { color: colors.text }]}>
+                          {formatWhole(c.total)}
+                          <Text style={[styles.share, { color: colors.textSecondary }]}>  {Math.round(c.share * 100)}%</Text>
+                        </Text>
+                      </View>
+                      <Meter value={c.share} color={look.color} />
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </>
+          ) : (
+            <Text style={[styles.empty, { color: colors.textSecondary }]}>No spends recorded for this period.</Text>
+          )}
+        </GlassCard>
+
+        {bars.length > 0 ? (
+          <ToneCard tone="plum">
+            <CardHead
+              title={unit === 'day' ? 'Day by day' : unit === 'week' ? 'Week by week' : 'Month by month'}
+              onTone
+              right={quiet > 0 ? <Tag kind="lime" label={`${quiet} ${unit}${quiet === 1 ? '' : 's'} at ₹0`} /> : undefined}
+            />
+            <View style={styles.peakRow}>
+              <DotNumber value={formatWhole(peak)} color={ON_TONE.text} pitch={5} maxWidth={width * 0.5} />
+              <Text style={styles.peakNote}>on your biggest {unit}</Text>
+            </View>
+            <Bars
+              bars={bars}
+              formatValue={formatWhole}
+              accessibilityLabel={`Spending by ${unit}. The most was ${formatWhole(peak)}.`}
+            />
+          </ToneCard>
+        ) : null}
+
+        <ToneCard tone="violet">
+          <CardHead
+            icon="users"
+            title="Owed to you"
+            onTone
+            right={youOwe > 0 ? <Tag kind="peach" label={`You owe ${formatWhole(youOwe)}`} /> : undefined}
+          />
+          <View style={styles.friendsRow}>
+            <DotNumber value={formatWhole(owedToYou)} color={ON_TONE.text} pitch={5.6} maxWidth={width * 0.45} />
+            <Pill label="Friends" trailing="arrow-right" kind="onTone" small onPress={() => navigation.navigate('Friends')} />
+          </View>
+          {friends.length > 0 ? (
+            <View style={styles.tiles}>
+              {[...friends]
+                .sort((a, b) => Math.abs(b.net) - Math.abs(a.net))
+                .slice(0, 3)
+                .map(f => (
+                  <TouchableOpacity
+                    key={f.contact_id}
+                    style={styles.friend}
+                    onPress={() =>
+                      navigation.navigate('Friends', {
+                        screen: 'FriendDetail',
+                        params: { contactId: f.contact_id, contactName: f.contact_name },
+                        initial: false,
+                      })
+                    }
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${f.contact_name} ${f.net > 0 ? 'owes you' : 'is owed'} ${formatMoney(f.net)}`}
+                  >
+                    <Text style={styles.friendName} numberOfLines={1}>{(f.contact_name || 'Friend').split(' ')[0]}</Text>
+                    <Text style={styles.friendAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                      {formatWhole(f.net)}
+                    </Text>
+                    <Text style={styles.friendNote}>{f.net > 0 ? 'owes you' : 'you owe'}</Text>
+                  </TouchableOpacity>
+                ))}
+            </View>
+          ) : (
+            <Text style={styles.toneNote}>Split a spend and your friend’s share shows up here.</Text>
+          )}
+        </ToneCard>
+
+        <GlassCard>
+          <CardHead
+            icon="receipt-text"
+            title={category ? `${category} spends` : 'All my spends'}
+            right={listed.length > 0 ? <Tag label={`${listed.length}`} /> : undefined}
+          />
+          <Segmented options={SORTS} value={sortBy} onChange={setSortBy} style={styles.sort} />
+          {listed.length === 0 ? (
+            <Text style={[styles.empty, { color: colors.textSecondary }]}>
+              Spends you mark as yours in Review appear here.
+            </Text>
+          ) : null}
+          {visible.map((item, i) => {
+            const name = categoryNameOf(item);
+            const heading = sortBy === 'category' && !category && (i === 0 || categoryNameOf(visible[i - 1]) !== name);
+            const group = heading ? categories.find(c => c.category === name) : null;
+            return (
+              <React.Fragment key={item.id}>
+                {group ? (
+                  <View style={[styles.groupHead, { borderBottomColor: colors.border }]}>
+                    <Text style={[styles.groupTitle, { color: colors.textSecondary }]}>{name}</Text>
+                    <Text style={[styles.groupTitle, { color: colors.text }]}>{formatWhole(group.total)}</Text>
+                  </View>
+                ) : null}
+                <TransactionItem
+                  item={item}
+                  onPress={() => setSelectedTxn(item)}
+                  hideCategory={sortBy === 'category' || !!category}
+                  divided={i > 0 && !heading}
+                />
+              </React.Fragment>
+            );
+          })}
+          {listed.length > shown ? (
+            <Pill
+              label={`Show more (${listed.length - shown} left)`}
+              kind="soft"
+              onPress={() => setShown(n => n + PAGE)}
+              style={styles.more}
+            />
+          ) : null}
+        </GlassCard>
+      </ScrollScreen>
+
+      <SheetPage visible={dateModalVisible} title="Which dates?" onClose={() => setDateModalVisible(false)}>
+        <ScrollView contentContainerStyle={styles.sheet} keyboardShouldPersistTaps="handled">
+          <View style={styles.presets}>
+            {PRESETS.map(p => (
+              <Chip key={p.value} label={p.label} selected={activePreset === p.value} onPress={() => applyPreset(p.value)} />
+            ))}
           </View>
 
-          <ScrollView contentContainerStyle={styles.modalScroll}>
-            <Text style={[styles.modalSectionLabel, { color: colors.textSecondary }]}>Quick Presets</Text>
-
-            <View style={styles.presetsGrid}>
-              <TouchableOpacity
-                style={[
-                  styles.presetChip,
-                  activePreset === 'this_month'
-                    ? [styles.presetChipActive, { backgroundColor: colors.primary }]
-                    : [styles.presetChipInactive, { borderColor: colors.border, backgroundColor: colors.surface }],
-                ]}
-                onPress={() => applyPreset('this_month')}
-              >
-                <Text style={[styles.presetChipText, activePreset === 'this_month' ? styles.textWhite : { color: colors.text }]}>
-                  This Month
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.presetChip,
-                  activePreset === 'last_month'
-                    ? [styles.presetChipActive, { backgroundColor: colors.primary }]
-                    : [styles.presetChipInactive, { borderColor: colors.border, backgroundColor: colors.surface }],
-                ]}
-                onPress={() => applyPreset('last_month')}
-              >
-                <Text style={[styles.presetChipText, activePreset === 'last_month' ? styles.textWhite : { color: colors.text }]}>
-                  Last Month
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.presetChip,
-                  activePreset === 'last_30_days'
-                    ? [styles.presetChipActive, { backgroundColor: colors.primary }]
-                    : [styles.presetChipInactive, { borderColor: colors.border, backgroundColor: colors.surface }],
-                ]}
-                onPress={() => applyPreset('last_30_days')}
-              >
-                <Text style={[styles.presetChipText, activePreset === 'last_30_days' ? styles.textWhite : { color: colors.text }]}>
-                  Last 30 Days
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.presetChip,
-                  activePreset === 'this_year'
-                    ? [styles.presetChipActive, { backgroundColor: colors.primary }]
-                    : [styles.presetChipInactive, { borderColor: colors.border, backgroundColor: colors.surface }],
-                ]}
-                onPress={() => applyPreset('this_year')}
-              >
-                <Text style={[styles.presetChipText, activePreset === 'this_year' ? styles.textWhite : { color: colors.text }]}>
-                  This Year
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.presetChip,
-                  activePreset === 'all_time'
-                    ? [styles.presetChipActive, { backgroundColor: colors.primary }]
-                    : [styles.presetChipInactive, { borderColor: colors.border, backgroundColor: colors.surface }],
-                ]}
-                onPress={() => applyPreset('all_time')}
-              >
-                <Text style={[styles.presetChipText, activePreset === 'all_time' ? styles.textWhite : { color: colors.text }]}>
-                  All Time
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={[styles.modalDivider, { backgroundColor: colors.border }]} />
-
-            <Text style={[styles.modalSectionLabel, { color: colors.textSecondary }]}>Custom Date Range</Text>
-            <View style={[styles.customDateCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <View style={styles.customDateRow}>
-                <Text style={[styles.customDateLabel, { color: colors.text }]}>From</Text>
-                <TextInput
-                  style={[styles.customDateInput, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
-                  value={customStartInput}
-                  onChangeText={setCustomStartInput}
-                  placeholder="YYYY-MM-DD"
-                  placeholderTextColor={colors.textSecondary}
-                  maxLength={10}
-                />
-              </View>
-
-              <View style={styles.customDateRow}>
-                <Text style={[styles.customDateLabel, { color: colors.text }]}>To</Text>
-                <TextInput
-                  style={[styles.customDateInput, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
-                  value={customEndInput}
-                  onChangeText={setCustomEndInput}
-                  placeholder="YYYY-MM-DD"
-                  placeholderTextColor={colors.textSecondary}
-                  maxLength={10}
-                />
-              </View>
-
-              <TouchableOpacity
-                style={[styles.applyCustomBtn, { backgroundColor: colors.primary }]}
-                onPress={applyCustomDates}
-              >
-                <Text style={styles.applyCustomBtnText}>Apply Custom Range</Text>
-              </TouchableOpacity>
-            </View>
-          </ScrollView>
-        </SafeAreaView>
-      </Modal>
+          <Text style={[styles.sheetLabel, { color: colors.textSecondary }]}>Or pick your own</Text>
+          <View style={styles.customRow}>
+            <Field
+              label="From"
+              containerStyle={styles.flex}
+              value={customStartInput}
+              onChangeText={setCustomStartInput}
+              placeholder="YYYY-MM-DD"
+              accessibilityLabel="From date, year month day"
+              maxLength={10}
+            />
+            <Field
+              label="To"
+              containerStyle={styles.flex}
+              value={customEndInput}
+              onChangeText={setCustomEndInput}
+              placeholder="YYYY-MM-DD"
+              accessibilityLabel="To date, year month day"
+              maxLength={10}
+            />
+          </View>
+          {datesWrong ? (
+            <Text style={[styles.datesWrong, { color: colors.danger }]} accessibilityLiveRegion="polite">
+              Write dates like {toYyyyMmDd(now)}, with the earlier one first.
+            </Text>
+          ) : null}
+          <Pill label="Show these dates" trailing="arrow-right" onPress={applyCustomDates} />
+        </ScrollView>
+      </SheetPage>
 
       {/* Transaction Detail Modal - Shows full info on click */}
       <TransactionDetailModal
@@ -796,463 +785,70 @@ const HomeScreen = () => {
           setAllMineSpends(prev => prev.map(t => (t.id === updated.id ? updated : t)));
         }}
       />
-    </SafeAreaView>
+    </>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  scrollContent: { padding: 16, paddingBottom: 40 },
-  headerBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
-  header: { fontSize: 28, fontWeight: '700' },
-  smsBanner: { marginHorizontal: 0, marginTop: 0, marginBottom: 16 },
+  flex: { flex: 1, minWidth: 0 },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 5 },
+  statusText: { fontSize: 14, fontWeight: '600' },
 
-  // Date Nav Card
-  dateNavCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    marginBottom: 12,
-    borderWidth: 1,
-    elevation: 2,
-    shadowOpacity: 0.8,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 6,
-  },
-  dateNavBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dateNavBtnText: {
-    fontSize: 22,
-    fontWeight: '600',
-    lineHeight: 24,
-  },
-  dateNavCenter: {
-    flex: 1,
-    alignItems: 'center',
-    paddingHorizontal: 8,
-  },
-  dateNavTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  dateNavTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  adjustPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
-  adjustPillText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  dateNavRangeText: {
-    fontSize: 12,
-    marginTop: 2,
-  },
-  resetMonthBar: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    borderRadius: 10,
-    marginBottom: 12,
-    borderWidth: 1,
-  },
-  resetMonthText: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
+  period: { flexDirection: 'row', alignItems: 'center', borderRadius: 99, borderWidth: 1, padding: 4, marginBottom: 14 },
+  periodCenter: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 44 },
+  periodText: { fontSize: 16, fontWeight: '600', flexShrink: 1 },
+  reset: { alignItems: 'center', marginTop: -4, marginBottom: 14 },
 
-  // Summary Grid
-  summaryGrid: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 16,
-  },
-  spendSummaryCard: {
-    flex: 1,
-    borderRadius: 14,
-    padding: 16,
-    borderWidth: 1,
-    elevation: 2,
-    shadowOpacity: 0.8,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 6,
-  },
-  spendSummaryLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    marginBottom: 4,
-  },
-  spendSummaryAmount: {
-    fontSize: 22,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  spendSummaryMeta: {
-    fontSize: 12,
-  },
-  owedCard: {
-    flex: 1,
-    borderRadius: 14,
-    padding: 16,
-    elevation: 4,
-    shadowOpacity: 0.3,
-    shadowOffset: { width: 0, height: 4 },
-    shadowRadius: 8,
-  },
-  owedLabel: {
-    color: 'rgba(255,255,255,0.9)',
-    fontSize: 13,
-    fontWeight: '600',
-    marginBottom: 4,
-  },
-  owedAmount: {
-    color: '#FFFFFF',
-    fontSize: 22,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  owedMeta: {
-    color: 'rgba(255,255,255,0.8)',
-    fontSize: 12,
-  },
+  heroRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 116 },
+  heroNote: { color: ON_TONE.text, fontSize: 14.5, lineHeight: 20, marginTop: 8 },
+  tiles: { flexDirection: 'row', gap: 7, marginTop: 16 },
 
-  // Chart Card
-  chartCard: {
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 20,
-    borderWidth: 1,
-    elevation: 2,
-    shadowOpacity: 0.8,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 6,
-  },
-  chartHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-    marginBottom: 16,
-  },
-  chartTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  chartPeriod: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  emptyChart: {
-    fontStyle: 'italic',
-    textAlign: 'center',
-    marginVertical: 36,
-  },
-  barChartContainer: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-around',
-    width: '100%',
-    paddingTop: 8,
-  },
-  barColumn: {
-    alignItems: 'center',
+  due: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingVertical: 8 },
+  dueNext: { marginHorizontal: -10, paddingHorizontal: 10, minHeight: 66, borderRadius: 18 },
+  dueWhen: { width: 86, alignItems: 'flex-start' },
+  dueChip: { borderRadius: 99, paddingHorizontal: 10, paddingVertical: 5 },
+  dueChipText: { fontSize: 13, fontWeight: '600' },
+  dueDate: { fontSize: 14 },
+  rowTitle: { fontSize: 15.5, fontWeight: '600' },
+  rowMeta: { fontSize: 13, marginTop: 2 },
+  rowAmount: { fontSize: 15.5, fontWeight: '700' },
+
+  donut: { alignItems: 'center', marginTop: 4, marginBottom: 16 },
+  donutTotal: { fontSize: 28, fontWeight: '700', letterSpacing: -0.8 },
+  donutNote: { fontSize: 14, marginTop: 2 },
+  category: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: -8, padding: 8, borderRadius: 16 },
+  categoryLine: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
+  share: { fontSize: 13.5, fontWeight: '500' },
+  empty: { fontSize: 14.5, lineHeight: 21 },
+
+  peakRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 12 },
+  peakNote: { flex: 1, color: ON_TONE.soft, fontSize: 14.5, lineHeight: 19 },
+
+  friendsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  friend: {
     flex: 1,
     minWidth: 0,
-  },
-  barValue: {
-    fontSize: 10,
-    fontWeight: '600',
-    marginBottom: 6,
-  },
-  barTrack: {
-    height: CHART_HEIGHT,
-    justifyContent: 'flex-end',
-    width: 26,
-  },
-  bar: {
-    width: 26,
-    borderRadius: 6,
-  },
-  barLabel: {
-    fontSize: 10,
-    marginTop: 8,
-    textAlign: 'center',
-  },
-
-  // Spends Section
-  spendsSection: {
-    marginTop: 4,
-  },
-  spendsSectionHeader: {
-    marginBottom: 12,
-  },
-  spendsSectionTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  spendsSectionSub: {
-    fontSize: 12,
-    marginTop: 2,
-    marginBottom: 10,
-  },
-  sortToggleRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  sortBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
-  },
-  sortBtnActive: {
-    borderColor: 'transparent',
-  },
-  sortBtnInactive: {},
-  sortBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-
-  // Category Block
-  categoryBlock: {
-    marginBottom: 16,
-  },
-  categoryHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 4,
-    marginBottom: 6,
-  },
-  categoryHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  categoryHeaderIcon: {
-    fontSize: 16,
-  },
-  categoryHeaderTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  categoryCountBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  categoryCountText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  categoryHeaderTotal: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-
-  // Transaction Card
-  txnCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    borderColor: ON_TONE.tileEdge,
+    backgroundColor: ON_TONE.tile,
     padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    marginBottom: 8,
   },
-  txnLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    marginRight: 10,
-  },
-  txnContent: {
-    flex: 1,
-    marginLeft: 10,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    flexWrap: 'wrap',
-  },
-  notePill: {
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-    borderRadius: 4,
-  },
-  notePillText: {
-    fontSize: 11,
-  },
-  txnTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    flexShrink: 1,
-  },
-  txnTitleNote: {
-    fontWeight: '700',
-  },
-  txnMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 4,
-    flexWrap: 'wrap',
-  },
-  txnDate: {
-    fontSize: 12,
-  },
-  categoryTag: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    borderWidth: 1,
-  },
-  categoryTagText: {
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  txnRight: {
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-  },
-  txnAmount: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
+  friendName: { color: ON_TONE.soft, fontSize: 13.5 },
+  friendAmount: { color: ON_TONE.text, fontSize: 17, fontWeight: '700', marginTop: 3 },
+  friendNote: { color: ON_TONE.soft, fontSize: 12.5, marginTop: 1 },
+  toneNote: { color: ON_TONE.soft, fontSize: 14.5, lineHeight: 20, marginTop: 10 },
 
-  // Empty State Box
-  emptyBox: {
-    padding: 24,
-    borderRadius: 14,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: 12,
-  },
-  emptyBoxTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    marginBottom: 6,
-  },
-  emptyBoxSub: {
-    fontSize: 13,
-    textAlign: 'center',
-    lineHeight: 18,
-  },
+  sort: { marginBottom: 6 },
+  groupHead: { flexDirection: 'row', justifyContent: 'space-between', borderBottomWidth: 1, paddingTop: 16, paddingBottom: 7 },
+  groupTitle: { fontSize: 13.5, fontWeight: '600' },
+  more: { marginTop: 10 },
 
-  // Date Modal
-  modalSafe: {
-    flex: 1,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 16,
-    borderBottomWidth: 1,
-  },
-  modalTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-  },
-  modalCloseText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  modalScroll: {
-    padding: 20,
-  },
-  modalSectionLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 12,
-  },
-  presetsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    marginBottom: 20,
-  },
-  presetChip: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 20,
-    borderWidth: 1,
-  },
-  presetChipActive: {
-    borderColor: 'transparent',
-  },
-  presetChipInactive: {},
-  presetChipText: {
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  modalDivider: {
-    height: 1,
-    marginVertical: 16,
-  },
-  customDateCard: {
-    padding: 16,
-    borderRadius: 14,
-    borderWidth: 1,
-    gap: 12,
-  },
-  customDateRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  customDateLabel: {
-    fontSize: 15,
-    fontWeight: '600',
-    width: 60,
-  },
-  customDateInput: {
-    flex: 1,
-    height: 40,
-    borderRadius: 8,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    fontSize: 14,
-  },
-  applyCustomBtn: {
-    marginTop: 8,
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  applyCustomBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  textWhite: {
-    color: '#FFFFFF',
-  },
+  sheet: { paddingHorizontal: 18, paddingBottom: 40 },
+  presets: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  sheetLabel: { fontSize: 15, fontWeight: '600', marginTop: 26, marginBottom: 12 },
+  customRow: { flexDirection: 'row', gap: 10 },
+  datesWrong: { fontSize: 14, lineHeight: 20, marginBottom: 14 },
 });
 
 export default HomeScreen;
-
