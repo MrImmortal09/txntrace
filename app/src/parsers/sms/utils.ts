@@ -1,4 +1,6 @@
-// Port of CompiledPatterns.kt
+// The amount and merchant patterns and cleanMerchantName are ported from PennyWise AI's
+// CompiledPatterns.kt and BankParser.kt as of commit 82de3dab, the last one under the MIT
+// License. Later versions are AGPL-3.0: don't port from those. See THIRD_PARTY_NOTICES.md.
 
 export const AmountPatterns = {
   RS_PATTERN: /Rs\.?\s*([0-9,]+(?:\.\d{2})?)/i,
