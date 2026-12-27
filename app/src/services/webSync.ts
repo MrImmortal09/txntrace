@@ -12,6 +12,8 @@ const AUTH_TOKEN_KEY = 'web_sync_auth_token';
 /** Served by the server's /privacy route. App Store Connect links to it too. */
 export const PRIVACY_POLICY_URL = 'https://txn.axiosiiitl.dev/privacy';
 
+export const SOURCE_CODE_URL = 'https://github.com/MrImmortal09/txntrace';
+
 export const getServerUrl = async (): Promise<string> => {
   return 'https://txn.axiosiiitl.dev';
 };
@@ -401,23 +403,40 @@ export const syncCardsFromServer = async (fullPull = false): Promise<{ count: nu
   return { count: remote.length };
 };
 
-interface LocalContact {
+interface Friend {
   id: string;
   name: string;
 }
 
 /**
- * The phone is the only side with real device-contact access, so it pushes
- * up rather than pulling down (the reverse of cards). Full replace, not a
- * delta — an address book is small and the server never originates or edits
- * a contact itself, so there's no independent state on that side to merge
- * against; whatever gets pushed just becomes the current list. Takes an
- * already-fetched contact array rather than calling react-native-contacts
- * itself, so this module doesn't need the contacts permission as a dependency.
+ * The people in the given splits and settlements, once each. These are the
+ * only names that go to the server: the rest of the address book never leaves
+ * the phone, which is what the privacy policy and both store listings say.
  */
-export const syncContactsToServer = async (contacts: LocalContact[]): Promise<{ count: number }> => {
+const friendsIn = (rows: { contact_id?: string | null; contact_name?: string | null }[]): Friend[] => {
+  const byId = new Map<string, Friend>();
+  for (const row of rows) {
+    const name = row.contact_name?.trim();
+    if (row.contact_id && name) byId.set(row.contact_id, { id: row.contact_id, name });
+  }
+  return [...byId.values()];
+};
+
+/**
+ * Pushed up rather than pulled down (the reverse of cards). Full replace, not
+ * a delta: the server never originates or edits a friend itself, so whatever
+ * gets pushed just becomes the current list. That also clears the whole
+ * address book that versions up to 0.1.12 sent.
+ */
+export const syncFriendsToServer = async (): Promise<{ count: number }> => {
   const baseUrl = await getServerUrl();
   if (!baseUrl) throw new Error('No server URL configured.');
+
+  const friendRes = await db.execute(
+    `SELECT contact_id, contact_name FROM splits UNION SELECT contact_id, contact_name FROM settlements`
+  );
+  const rows: any = friendRes.rows;
+  const contacts = friendsIn(rows?._array || rows || []);
 
   const headers = await getAuthHeaders();
   const res = await request(`${baseUrl}/api/contacts/sync`, {
@@ -632,12 +651,11 @@ export const checkServerBackupStatus = async (): Promise<ServerBackupStatus> => 
 };
 
 /**
- * Backs up all local user data (transactions, splits, settlements, cards, contacts)
+ * Backs up all local user data (transactions, splits, settlements, cards, friends' names)
  * to the server. If overwrite is true, existing user data on the server is replaced.
  */
 export const backupLocalToServer = async (options: {
   overwrite: boolean;
-  contacts?: LocalContact[];
 }): Promise<{
   success: boolean;
   transactions: number;
@@ -681,6 +699,8 @@ export const backupLocalToServer = async (options: {
   const statementsRows: any = statementsRes.rows;
   const cardStatements = statementsRows?._array || statementsRows || [];
 
+  const contacts = friendsIn([...splits, ...settlements]);
+
   const headers = await getAuthHeaders();
   // The whole history goes up in one request, so it gets longer on a slow network.
   const res = await request(`${baseUrl}/api/backup/upload`, {
@@ -692,7 +712,7 @@ export const backupLocalToServer = async (options: {
       splits,
       settlements,
       cards,
-      contacts: options.contacts || [],
+      contacts,
       reward_entries: rewardEntries,
       card_statements: cardStatements,
     }),
@@ -727,7 +747,7 @@ export const backupLocalToServer = async (options: {
     splits: data.splits_count ?? splits.length,
     settlements: data.settlements_count ?? settlements.length,
     cards: data.cards_count ?? cards.length,
-    contacts: data.contacts_count ?? (options.contacts?.length || 0),
+    contacts: data.contacts_count ?? contacts.length,
   };
 };
 

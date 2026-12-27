@@ -1,13 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Linking, Platform, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import Contacts from 'react-native-contacts';
 import SharedSMSStore from 'shared-sms-store';
 import { db } from '../db/schema';
 import {
   syncFromServer,
   syncCardsFromServer,
-  syncContactsToServer,
+  syncFriendsToServer,
   syncSplitsFromServer,
   syncSplitsToServer,
   syncSettlementsToServer,
@@ -18,9 +17,9 @@ import {
   getAuthToken,
   deleteServerAccount,
   PRIVACY_POLICY_URL,
+  SOURCE_CODE_URL,
 } from '../services/webSync';
 import { reparseStoredMessages } from '../services/reparseMessages';
-import { hasContactsAccess } from '../services/permissions';
 import { checkForAppUpdate, useUpdateStatus } from '../services/playStoreUpdate';
 import { useTheme } from '../theme/ThemeProvider';
 import { OTPLoginModal } from '../components/OTPLoginModal';
@@ -162,6 +161,12 @@ const SettingsScreen = () => {
     });
   };
 
+  const openSourceCode = () => {
+    Linking.openURL(SOURCE_CODE_URL).catch(() => {
+      Alert.alert('Could not open GitHub', `It’s at ${SOURCE_CODE_URL}`);
+    });
+  };
+
   const openShortcuts = () => {
     Linking.openURL('shortcuts://').catch(() => {
       Alert.alert('Could not open Shortcuts', 'Open it from your Home Screen instead.');
@@ -262,25 +267,15 @@ const SettingsScreen = () => {
       step('Getting cards');
       const { count } = await syncCardsFromServer();
 
-      // Contacts only push one way (phone -> server), and only if contacts
-      // permission is already granted (a split asks for it) — sync never
-      // prompts. The web side just won't have a contact list to split
-      // against until then; everything else still syncs.
+      // Friends only push one way (phone -> server): the names already in
+      // splits and payments, never the rest of the phone's contacts.
       let contactsMsg = '';
       try {
-        if (await hasContactsAccess()) {
-          step('Sending contact names');
-          // Only names go up; getAll() would also save every contact's photo to disk.
-          const all = await Contacts.getAllWithoutPhotos();
-          const payload = all.map(c => ({
-            id: c.recordID,
-            name: c.displayName || `${c.givenName} ${c.familyName}`.trim(),
-          }));
-          const { count: contactCount } = await syncContactsToServer(payload);
-          contactsMsg = `, ${contactCount} contact(s) pushed`;
-        }
+        step('Sending friends’ names');
+        const { count: friendCount } = await syncFriendsToServer();
+        contactsMsg = `, ${friendCount} friend(s) pushed`;
       } catch (e: any) {
-        log(`Contact push skipped: ${e.message}`);
+        log(`Friend push skipped: ${e.message}`);
       }
 
       // Pushed up before pulling down, so the web's Friends page reflects
@@ -346,23 +341,7 @@ const SettingsScreen = () => {
     setBackingUp(true);
     setSyncOutcome(null);
     try {
-      let contactsPayload: { id: string; name: string }[] = [];
-      try {
-        if (await hasContactsAccess()) {
-          const all = await Contacts.getAllWithoutPhotos();
-          contactsPayload = all.map(c => ({
-            id: c.recordID,
-            name: c.displayName || `${c.givenName} ${c.familyName}`.trim(),
-          }));
-        }
-      } catch (e: any) {
-        log(`Contacts skipped during backup: ${e.message}`);
-      }
-
-      const res = await backupLocalToServer({
-        overwrite: isOverwrite,
-        contacts: contactsPayload,
-      });
+      const res = await backupLocalToServer({ overwrite: isOverwrite });
 
       setSyncOutcome({
         ok: true,
@@ -480,7 +459,7 @@ const SettingsScreen = () => {
     Alert.alert(
       'Delete account?',
       'Your account and everything stored on the server for it will be deleted: transactions with their SMS text, ' +
-        'cards, contact names, splits and settlements. You’ll be signed out here and on the website.\n\n' +
+        'cards, friends’ names, splits and settlements. You’ll be signed out here and on the website.\n\n' +
         'Data on this phone stays. To remove it too, use Reset app. This can’t be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
@@ -648,6 +627,14 @@ const SettingsScreen = () => {
             title="Privacy policy"
             note="What’s kept on this phone, and what goes to the server"
             onPress={openPrivacyPolicy}
+            right={<Icon name="arrow-up-right" color={colors.textSecondary} size={18} />}
+            divided
+          />
+          <ListRow
+            icon="link"
+            title="Source code"
+            note="Public on GitHub, free for non-commercial use"
+            onPress={openSourceCode}
             right={<Icon name="arrow-up-right" color={colors.textSecondary} size={18} />}
             divided
           />

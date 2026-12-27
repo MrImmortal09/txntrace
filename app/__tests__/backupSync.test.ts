@@ -6,6 +6,7 @@ import {
   syncSplitsFromServer,
   syncSettlementsFromServer,
   syncCardsFromServer,
+  syncFriendsToServer,
   setAuthToken,
 } from '../src/services/webSync';
 import { db } from '../src/db/schema';
@@ -52,6 +53,9 @@ jest.mock('../src/db/schema', () => ({
       }
       if (normalizedQ.startsWith('SELECT S.ID, S.TRANSACTION_ID')) {
         return { rows: { _array: [...dbStore.splits] } };
+      }
+      if (normalizedQ.startsWith('SELECT CONTACT_ID, CONTACT_NAME FROM SPLITS UNION')) {
+        return { rows: { _array: [...dbStore.splits, ...dbStore.settlements] } };
       }
       if (normalizedQ.startsWith('SELECT * FROM SETTLEMENTS')) {
         return { rows: { _array: [...dbStore.settlements] } };
@@ -338,6 +342,29 @@ describe('Cloud Backup & Server Conflict Resolution', () => {
     expect(uploadedPayload.settlements[0].id).toBe('st_1');
     expect(uploadedPayload.reward_entries).toEqual([expect.objectContaining({ id: 're_1', units: 120 })]);
     expect(uploadedPayload.card_statements).toEqual([expect.objectContaining({ id: 'card_1:2026-09-05', billed_amount: 18450 })]);
+    // Only the friends in splits and settlements, once each: never the phone's contacts.
+    expect(uploadedPayload.contacts).toEqual([{ id: 'c_1', name: 'Rahul' }]);
+  });
+
+  it('syncFriendsToServer sends only the friends in splits and settlements', async () => {
+    dbStore.splits.push({ id: 'sp_1', contact_id: 'c_1', contact_name: 'Rahul' });
+    dbStore.settlements.push(
+      { id: 'st_1', contact_id: 'c_1', contact_name: 'Rahul' },
+      { id: 'st_2', contact_id: 'c_2', contact_name: ' Ananya ' },
+      { id: 'st_3', contact_id: null, contact_name: 'Unmatched payer' }
+    );
+    let sent: any = null;
+    (globalThis as any).fetch = jest.fn(async (url: string, opts: any) => {
+      expect(url).toMatch(/\/api\/contacts\/sync$/);
+      sent = JSON.parse(opts.body);
+      return { ok: true, status: 200, json: async () => ({ count: sent.contacts.length }) } as any;
+    });
+
+    await expect(syncFriendsToServer()).resolves.toEqual({ count: 2 });
+    expect(sent.contacts).toEqual([
+      { id: 'c_1', name: 'Rahul' },
+      { id: 'c_2', name: 'Ananya' },
+    ]);
   });
 
   it('restoreFromServer pulls all remote transactions, cards, splits, and settlements into local DB', async () => {
