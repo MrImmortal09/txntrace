@@ -1,8 +1,15 @@
-import { extractTransactionAmount, extractMerchant, isDebitTransaction, isCreditTransaction } from './utils';
+import { extractTransactionAmount, extractMerchant, isDebitTransaction, isCreditTransaction, merchantFromWordings } from './utils';
 
 export const canHandle = (sender: string): boolean => {
   return sender.toUpperCase().includes('AXIS');
 };
+
+const WORDINGS = [
+  // "using Axis Bank Credit Card no. XX1234 on 18-12-26 18:10:40 IST at DISTRICT DI. Avl limit"
+  /\bIST\s+at\s+(.+?)\.\s+Avl\b/i,
+  // Older: "Axis Bank Card no. XX1234 07-10-26 21:38:56 IST MAHARAJA RE Avl Limit"
+  /\bIST\s+(.+?)\s+Avl\b/i,
+];
 
 export const parseSms = (body: string, timestamp: string) => {
   const money = extractTransactionAmount(body);
@@ -13,7 +20,7 @@ export const parseSms = (body: string, timestamp: string) => {
   
   if (!isDebit && !isCredit) return null;
 
-  let merchant = extractMerchant(body, isDebit) || 'Unknown Axis Merchant';
+  const merchant = merchantFromWordings(body, WORDINGS) || extractMerchant(body, isDebit) || 'Unknown Axis Merchant';
 
   return {
     amount: money.amount,

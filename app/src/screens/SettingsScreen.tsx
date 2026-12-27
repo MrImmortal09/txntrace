@@ -19,7 +19,7 @@ import {
   PRIVACY_POLICY_URL,
   SOURCE_CODE_URL,
 } from '../services/webSync';
-import { reparseStoredMessages } from '../services/reparseMessages';
+import { reparseStoredMessages, sortStoredMessages } from '../services/reparseMessages';
 import { checkForAppUpdate, useUpdateStatus } from '../services/playStoreUpdate';
 import { useTheme } from '../theme/ThemeProvider';
 import { OTPLoginModal } from '../components/OTPLoginModal';
@@ -292,6 +292,8 @@ const SettingsScreen = () => {
           `${splitsImported} new split(s), ${settlementsImported} new settlement(s), ` +
           `${splitsPushed} split(s) + ${settlementsPushed} settlement(s) pushed.`
       );
+      // Statements imported on the web, or rows from another phone, may hold some.
+      await sortStoredMessages().catch(e => log(`Sorting skipped: ${e.message}`));
       setSyncOutcome({
         ok: true,
         text:
@@ -315,6 +317,8 @@ const SettingsScreen = () => {
     setSyncOutcome(null);
     try {
       const res = await restoreFromServer();
+      // An older backup holds names and kinds as an older version read them.
+      await reparseStoredMessages().catch(e => log(`Re-reading skipped: ${e.message}`));
       setSyncOutcome({
         ok: true,
         text: `Restored from the server: ${listOf([
@@ -473,15 +477,16 @@ const SettingsScreen = () => {
     setReparseOutcome(null);
     log('--- Re-parsing stored messages ---');
     try {
-      const { updated, matched } = await reparseStoredMessages();
-      log(`Done ✅ — ${updated} transaction(s) corrected, ${matched} newly matched to a friend.`);
+      const { updated, matched, sorted } = await reparseStoredMessages();
+      log(`Done ✅ — ${updated} transaction(s) corrected, ${matched} newly matched to a friend, ${sorted} sorted.`);
       setReparseOutcome({
         ok: true,
         text:
-          updated || matched
+          updated || matched || sorted
             ? `${listOf([
                 ...(updated ? [`${tally(updated, 'transaction')} corrected`] : []),
                 ...(matched ? [`${matched} matched to a friend`] : []),
+                ...(sorted ? [`${sorted} taken out of Review and spending`] : []),
               ])}.`
             : 'Everything was already right.',
       });
@@ -571,6 +576,23 @@ const SettingsScreen = () => {
             divided
           />
           <OutcomeNote outcome={reparseOutcome} />
+        </GlassCard>
+
+        <GlassCard>
+          <CardHead icon="check" title="Sorted for you" note="These skip Review. Open one to correct it." />
+          <ListRow
+            icon="hand-coins"
+            title="Salary"
+            note="Who pays you, and what came in each month"
+            onPress={() => navigation.navigate('Sorted', { kind: 'salary' })}
+          />
+          <ListRow
+            icon="credit-card"
+            title="Card bill payments"
+            note="Paid from your bank, and not counted as spending"
+            onPress={() => navigation.navigate('Sorted', { kind: 'card_payment' })}
+            divided
+          />
         </GlassCard>
 
         <GlassCard>

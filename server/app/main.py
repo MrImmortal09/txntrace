@@ -1090,6 +1090,7 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                 t.get("original_amount"),
                 t.get("fx_rate"),
                 t.get("fx_markup"),
+                t.get("kind"),
                 user_id,
             )
             for t in transactions
@@ -1101,8 +1102,8 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                    (id, bank, amount, type, merchant_raw, date, source, category, note,
                     reviewed, created_at, updated_at, reference, account_last4, balance,
                     sender, sms_body, card_id, needs_contact_match, location, latitude, longitude, reward_tier,
-                    original_currency, original_amount, fx_rate, fx_markup, user_id)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    original_currency, original_amount, fx_rate, fx_markup, kind, user_id)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                            %s, %s, %s, %s, %s)
                    ON CONFLICT (id) DO UPDATE SET
                      bank = EXCLUDED.bank,
@@ -1131,6 +1132,7 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                      original_amount = EXCLUDED.original_amount,
                      fx_rate = EXCLUDED.fx_rate,
                      fx_markup = EXCLUDED.fx_markup,
+                     kind = EXCLUDED.kind,
                      user_id = EXCLUDED.user_id
                    WHERE transactions.user_id = EXCLUDED.user_id OR transactions.user_id IS NULL""",
                 tx_records,

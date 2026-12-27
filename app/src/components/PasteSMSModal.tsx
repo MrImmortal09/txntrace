@@ -82,6 +82,12 @@ const PasteSMSModal = ({ visible, onClose, onSuccess }: Props) => {
       } else {
         reset();
         onSuccess();
+        const kind = result.transaction?.kind;
+        if (kind === 'card_payment') {
+          Alert.alert('Saved as a card bill payment', 'There’s nothing to review. It’s under Settings → Card bill payments.');
+        } else if (kind === 'salary') {
+          Alert.alert('Saved as salary', 'There’s nothing to review. It’s under Settings → Salary.');
+        }
       }
     } catch (e: any) {
       setError(e?.message || 'Something went wrong while saving.');
@@ -136,7 +142,7 @@ const PasteSMSModal = ({ visible, onClose, onSuccess }: Props) => {
                     {parsed.merchant || 'Unknown merchant'}
                   </Text>
                   <Text style={[styles.meta, { color: colors.textSecondary }]} numberOfLines={1}>
-                    {parsed.bank}
+                    {parsed.bank || 'Bank not named'}
                     {preview?.reference ? ` · Ref ${preview.reference}` : ''}
                   </Text>
                 </View>
@@ -148,7 +154,13 @@ const PasteSMSModal = ({ visible, onClose, onSuccess }: Props) => {
                       : formatMoney(parsed.amount)}
                   </Text>
                   <Text style={[styles.meta, { color: colors.textSecondary }]}>
-                    {parsed.type === 'credit' ? 'Money in' : 'Money out'}
+                    {parsed.kind === 'card_payment'
+                      ? 'Card bill'
+                      : parsed.kind === 'salary'
+                        ? 'Salary'
+                        : parsed.type === 'credit'
+                          ? 'Money in'
+                          : 'Money out'}
                   </Text>
                 </View>
               </View>

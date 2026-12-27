@@ -5,6 +5,7 @@ import SwipeableRow from './SwipeableRow';
 import SplitModal from './SplitModal';
 import BankIcon from './BankIcon';
 import SmsAccessBanner from './SmsAccessBanner';
+import { confirmSalary } from './confirmSalary';
 import ContactPickerModal, { PickedContact } from './ContactPickerModal';
 import { CardHead, DotNumber, Fact, Headline, Icon, Pill, Tag, Text, Tile, ToneCard, useTabBarSpace } from './ui';
 import { useTheme } from '../theme/ThemeProvider';
@@ -36,6 +37,8 @@ const ReviewList = () => {
       refresh();
     }
   };
+
+  const markSalary = (txn: Transaction) => confirmSalary(txn, ids => ids.forEach(remove));
 
   const handleMarkForFriend = async (txn: Transaction) => {
     if (isAwaitingRate(txn)) return alertAwaitingRate();
@@ -146,7 +149,10 @@ const ReviewList = () => {
           )}
           <Pill label="Mine" icon="check" kind="soft" small onPress={() => confirmMine(item)} />
           {item.type === 'credit' ? (
-            <Pill label="Friend" icon="users" small onPress={() => handleMarkForFriend(item)} />
+            <>
+              {item.card_id ? null : <Pill label="Salary" kind="soft" small onPress={() => markSalary(item)} />}
+              <Pill label="Friend" icon="users" small onPress={() => handleMarkForFriend(item)} />
+            </>
           ) : (
             <Pill
               label="Split"
@@ -170,7 +176,14 @@ const ReviewList = () => {
         renderItem={renderItem}
       />
 
-      <TransactionDetailModal transaction={selected} onClose={() => setSelected(null)} />
+      <TransactionDetailModal
+        transaction={selected}
+        onClose={() => setSelected(null)}
+        onSorted={ids => {
+          setSelected(null);
+          ids.forEach(remove);
+        }}
+      />
 
       {splitting && (
         <SplitModal

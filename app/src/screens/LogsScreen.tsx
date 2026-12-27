@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Alert, Clipboard, FlatList, Platform, StyleSheet, ToastAndroid, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { db } from '../db/schema';
+import { isNotATransaction } from '../parsers/sms/kinds';
 import { checkNewMessages } from '../services/smsIngest';
 import { useTheme } from '../theme/ThemeProvider';
 import { GlassCard, Headline, Pill, Screen, Segmented, Tag, Text, TopBar, useTabBarSpace } from '../components/ui';
@@ -85,11 +86,14 @@ const LogsScreen = () => {
     ]);
   };
 
-  const unread = logs.filter(l => l.status !== 'parsed');
+  // Left out on purpose, so not something that went wrong.
+  const skipped = (l: SmsLogEntry) => isNotATransaction(l.body);
+  const unread = logs.filter(l => l.status !== 'parsed' && !skipped(l));
   const listed = show === 'unparsed' && unread.length > 0 ? unread : logs;
 
   const renderItem = ({ item }: { item: SmsLogEntry }) => {
-    const read = item.status === 'parsed';
+    const left = skipped(item);
+    const read = item.status === 'parsed' && !left;
     return (
       <GlassCard style={styles.card}>
         <View style={styles.head}>
@@ -99,7 +103,7 @@ const LogsScreen = () => {
               {[formatDayTime(item.received_at), SOURCE_LABEL[item.source]].filter(Boolean).join(' · ')}
             </Text>
           </View>
-          <Tag kind={read ? 'lime' : 'peach'} label={read ? 'Read' : 'Not read'} />
+          <Tag kind={left ? 'soft' : read ? 'lime' : 'peach'} label={left ? 'Left out' : read ? 'Read' : 'Not read'} />
         </View>
 
         <TouchableOpacity
@@ -114,7 +118,7 @@ const LogsScreen = () => {
         {read ? (
           <View style={[styles.parsed, { backgroundColor: colors.field }]}>
             <Text style={[styles.parsedText, styles.flex, { color: colors.text }]} numberOfLines={2}>
-              {item.bank} · {item.merchant}
+              {[item.bank, item.merchant].filter(Boolean).join(' · ')}
             </Text>
             <Text style={[styles.parsedText, { color: item.type === 'credit' ? colors.success : colors.text }]}>
               {amountText(item)}
@@ -152,7 +156,7 @@ const LogsScreen = () => {
                 logs.length === 0
                   ? 'Nothing received yet.'
                   : unread.length === 0
-                    ? 'All of them were read.'
+                    ? 'Nothing went wrong.'
                     : `${unread.length} couldn’t be read.`
               }
               facts={

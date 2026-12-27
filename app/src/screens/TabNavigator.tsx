@@ -12,6 +12,7 @@ import CardDetailScreen from './CardDetailScreen';
 import FriendsScreen from './FriendsScreen';
 import FriendDetailScreen from './FriendDetailScreen';
 import SettingsScreen from './SettingsScreen';
+import SortedScreen from './SortedScreen';
 import StatementsScreen from './StatementsScreen';
 import LogsScreen from './LogsScreen';
 
@@ -56,6 +57,7 @@ export const TabNavigator = () => (
     <Root.Navigator screenOptions={noHeader}>
       <Root.Screen name="Tabs" component={Tabs} />
       <Root.Screen name="Settings" component={SettingsScreen} />
+      <Root.Screen name="Sorted" component={SortedScreen} />
       <Root.Screen name="Statements" component={StatementsScreen} />
       <Root.Screen name="Logs" component={LogsScreen} />
     </Root.Navigator>

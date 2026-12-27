@@ -38,6 +38,13 @@ jest.mock('../src/services/webSync', () => ({
   reportParseProblem: jest.fn(async () => {}),
 }));
 
+// So do these.
+jest.mock('../src/services/transactionKinds', () => ({
+  setTransactionKind: jest.fn(async () => {}),
+  unsortTransaction: jest.fn(async () => {}),
+}));
+jest.mock('../src/components/confirmSalary', () => ({ confirmSalary: jest.fn() }));
+
 // The real service pulls in the native SQLite module.
 jest.mock('../src/services/creditCards', () => {
   const { findPreset, clonePresetProgram } = jest.requireActual('../src/services/rewards/presets');
@@ -332,5 +339,59 @@ describe('TransactionDetailModal parse report', () => {
     });
     const texts = root.findAllByType('Text').map((t: any) => [t.props.children].flat().join('')).join(' | ');
     expect(texts).toContain('USD 1.00 at ₹90.00 + 3.5% card markup');
+  });
+});
+
+describe('sorting from the details', () => {
+  const { setTransactionKind, unsortTransaction } = jest.requireMock('../src/services/transactionKinds');
+  const { confirmSalary } = jest.requireMock('../src/components/confirmSalary');
+  const row = { id: 't1', bank: 'ICICI Bank', amount: 500, merchant_raw: 'SOMEONE', date: '2026-11-20T12:00:00.000Z', source: 'sms', card_id: null };
+
+  const open = async (over: object, onSorted?: jest.Mock) => {
+    let renderer: any;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(
+        <TransactionDetailModal transaction={{ ...row, ...over } as any} onClose={jest.fn()} onSorted={onSorted} />
+      );
+    });
+    const pill = (label: string) =>
+      renderer.root.findAll((n: any) => n.props.label === label && typeof n.props.onPress === 'function')[0];
+    return { pill, unmount: () => ReactTestRenderer.act(() => renderer.unmount()) };
+  };
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it.each([
+    ['salary', 'credit', 'Not salary'],
+    ['card_payment', 'debit', 'Not a bill'],
+  ])('a %s can be un-marked', async (kind, type, label) => {
+    const onSorted = jest.fn();
+    const { pill, unmount } = await open({ kind, type }, onSorted);
+    await ReactTestRenderer.act(async () => pill(label).props.onPress());
+    expect(unsortTransaction).toHaveBeenCalledWith('t1');
+    expect(onSorted).toHaveBeenCalledWith(['t1']);
+    unmount();
+  });
+
+  it('money out can be called a card bill, and money in a salary', async () => {
+    const onSorted = jest.fn();
+    const out = await open({ type: 'debit' }, onSorted);
+    await ReactTestRenderer.act(async () => out.pill('This paid a card bill').props.onPress());
+    expect(setTransactionKind).toHaveBeenCalledWith('t1', 'card_payment');
+    out.unmount();
+
+    const into = await open({ type: 'credit' }, onSorted);
+    await ReactTestRenderer.act(async () => into.pill('This is my salary').props.onPress());
+    expect(confirmSalary).toHaveBeenCalledWith(expect.objectContaining({ id: 't1' }), onSorted);
+    into.unmount();
+  });
+
+  it('offers neither for a card’s own spend, or where the row can’t change', async () => {
+    const card = await open({ type: 'debit', card_id: 'card_1' }, jest.fn());
+    expect(card.pill('This paid a card bill')).toBeUndefined();
+    card.unmount();
+    const fixed = await open({ type: 'credit' });
+    expect(fixed.pill('This is my salary')).toBeUndefined();
+    fixed.unmount();
   });
 });

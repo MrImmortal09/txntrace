@@ -116,6 +116,9 @@ export const setupDatabase = async () => {
     `ALTER TABLE transactions ADD COLUMN original_amount REAL;`,
     `ALTER TABLE transactions ADD COLUMN fx_rate REAL;`,
     `ALTER TABLE transactions ADD COLUMN fx_markup REAL;`,
+    // What it is when it's neither ordinary spending nor ordinary money in:
+    // see TransactionKind in parsers/sms/kinds.ts. NULL is the usual case.
+    `ALTER TABLE transactions ADD COLUMN kind TEXT;`,
   ];
   for (const migration of cardMigrations) {
     try {

@@ -100,6 +100,16 @@ export const extractMerchant = (message: string, isDebit: boolean): string | nul
   return null;
 };
 
+/** The first of a bank's own wordings that fits, for messages the general patterns above misread. */
+export const merchantFromWordings = (message: string, wordings: RegExp[]): string | null => {
+  for (const wording of wordings) {
+    const name = message.match(wording)?.[1];
+    const cleaned = name ? cleanMerchantName(name) : '';
+    if (cleaned) return cleaned;
+  }
+  return null;
+};
+
 export const cleanMerchantName = (merchant: string): string => {
   let cleaned = merchant.trim();
   cleaned = cleaned.replace(/\s*\(.*?\)\s*$/, '');

@@ -217,12 +217,14 @@ const HomeScreen = () => {
       }
     };
     await Promise.all([
-      // All spends marked as mine (debits, reviewed = 1, not split with friends)
+      // All spends marked as mine (debits, reviewed = 1, not split with friends).
+      // Paying a card bill isn't one: what the card bought is already here.
       part('spends', async () => {
         const res = await db.execute(`
         SELECT * FROM transactions 
         WHERE type = 'debit' 
           AND reviewed = 1 
+          AND COALESCE(kind, '') NOT IN ('card_payment', 'ignored')
           AND id NOT IN (SELECT transaction_id FROM splits)
         ORDER BY date DESC
       `);
@@ -778,6 +780,10 @@ const HomeScreen = () => {
       <TransactionDetailModal
         transaction={selectedTxn}
         onClose={() => setSelectedTxn(null)}
+        onSorted={() => {
+          setSelectedTxn(null);
+          loadDashboardData();
+        }}
         onEdited={updated => {
           setSelectedTxn(updated);
           // Only category and note change, so patch the one row in place;

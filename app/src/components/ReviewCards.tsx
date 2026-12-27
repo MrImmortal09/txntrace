@@ -24,6 +24,7 @@ import { formatDayTime, formatMoney } from '../utils/format';
 import { categoryLook } from '../constants/categories';
 import { ON_TONE } from '../theme/colors';
 import { useTheme } from '../theme/ThemeProvider';
+import { confirmSalary } from './confirmSalary';
 import ContactList, { SplitShare } from './ContactList';
 import TransactionDetailModal, { TransactionRow } from './TransactionDetailModal';
 import { Chip, DotNumber, FieldLabel, GlassCard, Icon, Input, Pill, SheetPage, Tag, Text, ToneCard, useTabBarSpace } from './ui';
@@ -472,7 +473,17 @@ const ReviewCards = () => {
 
           <View style={styles.actions}>
             {credit ? (
-              <Pill style={styles.action} label="Friend" icon="users" kind="soft" onPress={handleMarkCreditForFriend} />
+              <>
+                <Pill style={styles.action} label="Friend" kind="soft" onPress={handleMarkCreditForFriend} />
+                {currentTxn.card_id ? null : (
+                  <Pill
+                    style={styles.action}
+                    label="Salary"
+                    kind="soft"
+                    onPress={() => confirmSalary(currentTxn, ids => ids.forEach(removeFromQueue))}
+                  />
+                )}
+              </>
             ) : (
               <Pill
                 style={styles.action}
@@ -511,6 +522,10 @@ const ReviewCards = () => {
 
       <TransactionDetailModal
         transaction={detailTxn}
+        onSorted={ids => {
+          setDetailTxn(null);
+          ids.forEach(removeFromQueue);
+        }}
         onClose={() => {
           setDetailTxn(null);
           // The sheet can change the reward tier: redraw the chips from what's

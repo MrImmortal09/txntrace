@@ -33,6 +33,8 @@ jest.mock('../src/db/schema', () => ({
   },
 }));
 
+jest.mock('react-native-contacts', () => ({ checkPermission: jest.fn(async () => 'denied'), getAll: jest.fn(async () => []) }));
+
 const textOf = (node: ReactTestInstance): string =>
   node.children.map(child => (typeof child === 'string' ? child : textOf(child))).join('');
 

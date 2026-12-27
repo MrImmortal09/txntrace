@@ -110,7 +110,7 @@ const LIST_CAPTIONS = {
   mine: 'Marked as yours, and off the list.',
   tap: 'A tap opens the details, with the bank’s own message.',
   split: 'Split shares it with friends. They’ll owe you their part.',
-  received: 'Mine: money that’s yours, like a refund or your salary.',
+  received: 'Mine: money that’s yours, like a refund or interest.',
   friend: 'Friend: someone paying you back. It clears what they owe you.',
 };
 type ListCaption = keyof typeof LIST_CAPTIONS;

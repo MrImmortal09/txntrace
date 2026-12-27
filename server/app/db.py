@@ -282,6 +282,9 @@ def init_db() -> None:
         conn.execute("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS fx_rate REAL")
         conn.execute("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS fx_markup REAL")
         conn.execute("ALTER TABLE cards ADD COLUMN IF NOT EXISTS forex_markup REAL")
+        # Whether the phone took it for a card bill payment or salary. Stored so
+        # a restore doesn't put them back in Review and in the totals.
+        conn.execute("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS kind TEXT")
         # The foreign amount the app read, for a reported spend in another currency.
         conn.execute("ALTER TABLE parse_reports ADD COLUMN IF NOT EXISTS parsed_currency TEXT")
         conn.execute("ALTER TABLE parse_reports ADD COLUMN IF NOT EXISTS parsed_original_amount REAL")

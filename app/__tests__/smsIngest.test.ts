@@ -58,6 +58,9 @@ jest.mock('../src/services/exchangeRates', () => ({
   convertPendingForeignAmounts: jest.fn(async () => 0),
 }));
 
+// The one-off pass over stored messages has its own tests (transactionKinds.test.ts).
+jest.mock('../src/services/reparseMessages', () => ({ rereadAfterUpdate: jest.fn(async () => {}) }));
+
 // Credits look payers up in contacts; with access off that step is skipped.
 jest.mock('react-native-contacts', () => ({
   checkPermission: jest.fn(async () => 'denied'),

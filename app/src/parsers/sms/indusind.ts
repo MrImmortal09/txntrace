@@ -1,8 +1,15 @@
-import { extractTransactionAmount, extractMerchant, isDebitTransaction, isCreditTransaction } from './utils';
+import { extractTransactionAmount, extractMerchant, isDebitTransaction, isCreditTransaction, merchantFromWordings } from './utils';
 
 export const canHandle = (sender: string): boolean => {
   return sender.toUpperCase().includes('INDUS');
 };
+
+const WORDINGS = [
+  // "debited by Rs 82.00 towards someone@axl. RRN:..."
+  /\btowards\s+([^\s@]+@[a-z]+)/i,
+  // "credited for INR 300 towards N/CMS123/KKBK0000958/Kotak Securities Li. Call"
+  /\btowards\s+(?:[^\s/]+\/)+([^/]+?)\.\s/i,
+];
 
 export const parseSms = (body: string, timestamp: string) => {
   const money = extractTransactionAmount(body);
@@ -13,7 +20,11 @@ export const parseSms = (body: string, timestamp: string) => {
   
   if (!isDebit && !isCredit) return null;
 
-  let merchant = extractMerchant(body, isDebit) || 'Unknown IndusInd Merchant';
+  const merchant =
+    merchantFromWordings(body, WORDINGS) ||
+    (!isDebit && /\bInt\.\s*Pd\b/i.test(body) ? 'Interest' : null) ||
+    extractMerchant(body, isDebit) ||
+    'Unknown IndusInd Merchant';
 
   return {
     amount: money.amount,

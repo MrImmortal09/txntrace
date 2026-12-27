@@ -1,7 +1,8 @@
 import { db } from '../../db/schema';
 import { extractReference, extractDateFromSms, extractSenderAndBody, extractTransactionAmount } from './utils';
 import { findAliasForName, applySettlement, looksLikePersonName } from '../../services/settlements';
-import { matchCard, Card } from '../../services/cardMatching';
+import { matchCard, cardPaidInto, Card } from '../../services/cardMatching';
+import { isSalaryPayer, loadSalaryPayers } from '../../services/transactionKinds';
 import { getExchangeRates, isAwaitingRate, priceInRupees } from '../../services/exchangeRates';
 import * as hdfc from './hdfc';
 import * as icici from './icici';
@@ -10,6 +11,8 @@ import * as axis from './axis';
 import * as indusind from './indusind';
 import * as yesbank from './yesbank';
 import * as idfcfirst from './idfcfirst';
+import * as generic from './generic';
+import { detectKind, isNotATransaction, TransactionKind } from './kinds';
 
 export interface RawSMS {
   id: string;
@@ -70,14 +73,66 @@ export const routeSms = (sender: string, body: string, timestamp: string) => {
   return null;
 };
 
-// Try all parsers without sender routing — used for clipboard/manual input
-export const parseAnySms = (body: string, timestamp: string) => {
-  for (const parser of PARSERS) {
-    const result = parser.parseSms(body, timestamp);
-    if (result) return result;
-  }
-  return null;
+// For a message that names no bank we know. Trying each bank's parser in turn
+// would file every one of these under the first in the list.
+export const parseAnySms = (body: string, timestamp: string) => generic.parseSms(body, timestamp);
+
+export interface ReadSms {
+  amount: number;
+  currency: string;
+  type: string;
+  merchant: string | null;
+  date: string;
+  bank: string | null;
+  kind: 'card_payment' | 'salary' | null;
+}
+
+/**
+ * What a message says, or null if it isn't about money moving. The one way in
+ * for a new message, a pasted one and a stored one being read again, so all
+ * three always agree.
+ *
+ * `trusted` is for a message the user pasted: it's taken as a bank's even
+ * without the markers looksLikeBankSms wants.
+ */
+export const readSms = (
+  sender: string,
+  body: string,
+  date: string,
+  { bank, trusted }: { bank?: string; trusted?: boolean } = {}
+): ReadSms | null => {
+  if (isNotATransaction(body)) return null;
+  const flat = body.replace(/\s+/g, ' ').trim();
+  const parsed =
+    (bank ? routeSms(bank, body, date) ?? routeSms(bank, flat, date) : null) ??
+    (sender ? routeSms(sender, body, date) ?? routeSms(sender, flat, date) : null) ??
+    // The bank's name in the text, for a sender that says nothing.
+    routeSms(body, body, date) ??
+    routeSms(flat, flat, date) ??
+    (trusted || looksLikeBankSms(body) || looksLikeBankSms(flat)
+      ? parseAnySms(body, date) ?? parseAnySms(flat, date)
+      : null);
+  if (!parsed) return null;
+
+  const kind = detectKind(flat, parsed);
+  // The card's own message names no payer, only that the payment arrived.
+  const merchant = kind === 'card_payment' && parsed.type === 'credit' ? 'Card bill payment' : parsed.merchant;
+  return { ...parsed, merchant, kind };
 };
+
+/**
+ * The card a message belongs to. A bill payment is the exception to matchCard:
+ * the bank account's side of it isn't a spend on any card, and the card's side
+ * often doesn't give its digits.
+ */
+export const cardForSms = (cards: Card[], sender: string, body: string, read: ReadSms): Card | null => {
+  if (read.kind === 'card_payment') return read.type === 'credit' ? cardPaidInto(cards, read.bank, body) : null;
+  return matchCard(cards, sender, body) || matchCard(cards, sender, body.replace(/\s+/g, ' ').trim());
+};
+
+/** Salary also comes from a payer the user marked before, whatever the message says. */
+const kindOf = (read: ReadSms, salaryPayers: Set<string>): TransactionKind | null =>
+  read.kind ?? (read.type === 'credit' && isSalaryPayer(salaryPayers, read.merchant) ? 'salary' : null);
 
 export const processSMSBatch = async (messages: RawSMS[]) => {
   if (!messages || messages.length === 0) return;
@@ -102,6 +157,7 @@ export const processSMSBatch = async (messages: RawSMS[]) => {
     ),
   ];
   const rates = neededCurrencies.length ? await getExchangeRates(neededCurrencies) : {};
+  const salaryPayers = await loadSalaryPayers();
 
   for (const msg of messages) {
     try {
@@ -115,15 +171,7 @@ export const processSMSBatch = async (messages: RawSMS[]) => {
       const smsDate = extractDateFromSms(body) || extractDateFromSms(normalizedBody);
       const date = smsDate || msg.receivedAt || new Date().toISOString();
 
-      let parsed =
-        (effectiveSender
-          ? routeSms(effectiveSender, body, date) ?? routeSms(effectiveSender, normalizedBody, date)
-          : null) ??
-        routeSms(body, body, date) ??
-        routeSms(normalizedBody, normalizedBody, date) ??
-        (looksLikeBankSms(body) || looksLikeBankSms(normalizedBody)
-          ? parseAnySms(body, date) ?? parseAnySms(normalizedBody, date)
-          : null);
+      const parsed = readSms(effectiveSender, body, date);
 
       const reference = extractReference(body) || extractReference(normalizedBody);
       const logKey = contentKey(effectiveSender, body, date);
@@ -150,7 +198,9 @@ export const processSMSBatch = async (messages: RawSMS[]) => {
       }
 
       if (parsed) {
-        const card = matchCard(cards, effectiveSender, body) || matchCard(cards, effectiveSender, normalizedBody);
+        const card = cardForSms(cards, effectiveSender, body, parsed);
+        // A bill payment or salary is already sorted, so it skips Review.
+        const kind = kindOf(parsed, salaryPayers);
         // parsed keeps what the message said (logged below); price is what's stored.
         const price = priceInRupees(parsed.amount, parsed.currency, rates, card?.forex_markup);
 
@@ -160,8 +210,8 @@ export const processSMSBatch = async (messages: RawSMS[]) => {
         const insertResult = await db.execute(
           `INSERT OR IGNORE INTO transactions
             (id, bank, amount, type, merchant_raw, date, source, sender, sms_body, reference, card_id, location, latitude, longitude,
-             original_currency, original_amount, fx_rate, fx_markup)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             original_currency, original_amount, fx_rate, fx_markup, kind, reviewed)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             txnKey,
             parsed.bank,
@@ -181,6 +231,8 @@ export const processSMSBatch = async (messages: RawSMS[]) => {
             price.original_amount,
             price.fx_rate,
             price.fx_markup,
+            kind,
+            kind ? 1 : 0,
           ]
         );
 
@@ -189,7 +241,7 @@ export const processSMSBatch = async (messages: RawSMS[]) => {
         // reference number seen twice), and re-running settlement against a
         // transaction already processed would mark a second split settled for
         // money that was only ever received once.
-        if (insertResult.rowsAffected > 0 && parsed.type === 'credit' && looksLikePersonName(parsed.merchant)) {
+        if (insertResult.rowsAffected > 0 && !kind && parsed.type === 'credit' && looksLikePersonName(parsed.merchant)) {
           const alias = await findAliasForName(parsed.merchant!);
           // A foreign credit still at ₹0 waits to be matched by hand once it's
           // priced; settling now would record a ₹0 payment.
@@ -243,11 +295,13 @@ export interface IngestManualSMSResult {
   duplicate?: boolean;
   transaction?: {
     id: string;
-    bank: string;
+    bank: string | null;
     amount: number;
     type: 'debit' | 'credit';
     merchant: string | null;
     date: string;
+    /** Set when it was sorted on its own, so it won't be in Review. */
+    kind?: TransactionKind | null;
   };
   error?: string;
 }
@@ -263,21 +317,7 @@ export const previewParsedSMS = (rawBody: string, rawSender?: string, bankOverri
   const normalizedBody = body.replace(/\s+/g, ' ').trim();
   const now = new Date().toISOString();
   const date = extractDateFromSms(body) || now;
-
-  let parsed: any = null;
-  if (bankOverride) {
-    parsed = routeSms(bankOverride, body, date) ?? routeSms(bankOverride, normalizedBody, date);
-  }
-
-  if (!parsed) {
-    parsed =
-      routeSms(effectiveSender, body, date) ??
-      routeSms(body, body, date) ??
-      routeSms(effectiveSender, normalizedBody, date) ??
-      routeSms(normalizedBody, normalizedBody, date) ??
-      parseAnySms(body, date) ??
-      parseAnySms(normalizedBody, date);
-  }
+  const parsed = readSms(effectiveSender, body, date, { bank: bankOverride, trusted: true });
 
   const reference = extractReference(body) || extractReference(normalizedBody);
 
@@ -301,20 +341,7 @@ export const ingestManualSMS = async (params: IngestManualSMSParams): Promise<In
   const now = new Date().toISOString();
   const date = extractDateFromSms(body) || now;
 
-  let parsed: any = null;
-  if (params.bank) {
-    parsed = routeSms(params.bank, body, date) ?? routeSms(params.bank, normalizedBody, date);
-  }
-
-  if (!parsed) {
-    parsed =
-      routeSms(effectiveSender, body, date) ??
-      routeSms(body, body, date) ??
-      routeSms(effectiveSender, normalizedBody, date) ??
-      routeSms(normalizedBody, normalizedBody, date) ??
-      parseAnySms(body, date) ??
-      parseAnySms(normalizedBody, date);
-  }
+  const parsed = readSms(effectiveSender, body, date, { bank: params.bank, trusted: true });
 
   const reference = extractReference(body) || extractReference(normalizedBody);
   const logKey = contentKey(effectiveSender, body, date);
@@ -356,7 +383,8 @@ export const ingestManualSMS = async (params: IngestManualSMSParams): Promise<In
     const cardsRes = await db.execute('SELECT * FROM cards');
     const cardRows: any = cardsRes.rows;
     const cards: Card[] = cardRows?._array || cardRows || [];
-    const card = matchCard(cards, effectiveSender, body) || matchCard(cards, effectiveSender, normalizedBody);
+    const card = cardForSms(cards, effectiveSender, body, parsed);
+    const kind = kindOf(parsed, await loadSalaryPayers());
 
     // Check if already exists in transactions
     const existingRes = await db.execute(
@@ -388,8 +416,8 @@ export const ingestManualSMS = async (params: IngestManualSMSParams): Promise<In
     const insertResult = await db.execute(
       `INSERT OR IGNORE INTO transactions
         (id, bank, amount, type, merchant_raw, date, source, sender, sms_body, reference, card_id, created_at, updated_at,
-         original_currency, original_amount, fx_rate, fx_markup)
-       VALUES (?, ?, ?, ?, ?, ?, 'sms', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         original_currency, original_amount, fx_rate, fx_markup, kind, reviewed)
+       VALUES (?, ?, ?, ?, ?, ?, 'sms', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         txnKey,
         parsed.bank,
@@ -407,10 +435,12 @@ export const ingestManualSMS = async (params: IngestManualSMSParams): Promise<In
         price.original_amount,
         price.fx_rate,
         price.fx_markup,
+        kind,
+        kind ? 1 : 0,
       ]
     );
 
-    if (insertResult.rowsAffected > 0 && parsed.type === 'credit' && looksLikePersonName(parsed.merchant)) {
+    if (insertResult.rowsAffected > 0 && !kind && parsed.type === 'credit' && looksLikePersonName(parsed.merchant)) {
       const alias = await findAliasForName(parsed.merchant!);
       if (alias && !isAwaitingRate(price)) {
         await applySettlement(alias.contact_id, alias.contact_name, price.amount, txnKey);
@@ -450,6 +480,7 @@ export const ingestManualSMS = async (params: IngestManualSMSParams): Promise<In
         type: parsed.type as 'debit' | 'credit',
         merchant: parsed.merchant,
         date: parsed.date,
+        kind,
       },
     };
   } catch (error: any) {

@@ -182,6 +182,7 @@ interface RemoteTransaction {
   original_amount?: number | null;
   fx_rate?: number | null;
   fx_markup?: number | null;
+  kind?: string | null;
 }
 
 /**
@@ -213,8 +214,8 @@ export const syncFromServer = async (fullPull = false): Promise<{ imported: numb
     const query = fullPull
       ? `INSERT INTO transactions
           (id, bank, amount, type, merchant_raw, date, source, category, note, reviewed, created_at, updated_at, reference, account_last4, balance, sender, sms_body, needs_contact_match, card_id, location, latitude, longitude, reward_tier,
-           original_currency, original_amount, fx_rate, fx_markup)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           original_currency, original_amount, fx_rate, fx_markup, kind)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            bank = excluded.bank,
            amount = excluded.amount,
@@ -243,11 +244,14 @@ export const syncFromServer = async (fullPull = false): Promise<{ imported: numb
            original_currency = excluded.original_currency,
            original_amount = excluded.original_amount,
            fx_rate = excluded.fx_rate,
-           fx_markup = excluded.fx_markup`
+           fx_markup = excluded.fx_markup,
+           -- With reviewed, from the same copy. A backup from before this existed
+           -- has none, and Settings sorts the restored rows again.
+           kind = excluded.kind`
       : `INSERT INTO transactions
           (id, bank, amount, type, merchant_raw, date, source, category, note, reviewed, created_at, updated_at, reference, account_last4, balance, sender, sms_body, needs_contact_match, card_id, location, latitude, longitude, reward_tier,
-           original_currency, original_amount, fx_rate, fx_markup)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           original_currency, original_amount, fx_rate, fx_markup, kind)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            bank = excluded.bank,
            amount = excluded.amount,
@@ -257,7 +261,9 @@ export const syncFromServer = async (fullPull = false): Promise<{ imported: numb
            source = excluded.source,
            category = excluded.category,
            note = excluded.note,
-           reviewed = excluded.reviewed,
+           -- A note edited on the web mustn't put a sorted bill payment back in Review.
+           reviewed = CASE WHEN COALESCE(excluded.kind, transactions.kind, 'plain') = 'plain'
+             THEN excluded.reviewed ELSE 1 END,
            updated_at = excluded.updated_at,
            reference = excluded.reference,
            account_last4 = excluded.account_last4,
@@ -274,7 +280,8 @@ export const syncFromServer = async (fullPull = false): Promise<{ imported: numb
            original_currency = excluded.original_currency,
            original_amount = excluded.original_amount,
            fx_rate = excluded.fx_rate,
-           fx_markup = excluded.fx_markup
+           fx_markup = excluded.fx_markup,
+           kind = COALESCE(excluded.kind, transactions.kind)
          WHERE excluded.updated_at > COALESCE(transactions.updated_at, transactions.created_at, '')`;
 
     const result = await db.execute(query, [
@@ -305,6 +312,7 @@ export const syncFromServer = async (fullPull = false): Promise<{ imported: numb
       txn.original_amount ?? null,
       txn.fx_rate ?? null,
       txn.fx_markup ?? null,
+      txn.kind ?? null,
     ]);
     imported += result.rowsAffected;
     if (!latestUpdatedAt || updatedAt > latestUpdatedAt) latestUpdatedAt = updatedAt;

@@ -68,3 +68,20 @@ export const matchCard = (cards: Card[], sender: string, body: string): Card | n
 
   return cards.find(c => c.last4 && digitsMatch(extracted, c.last4)) || null;
 };
+
+// "credited to your card ending 1234", "on your ICICI Bank Credit Card XX1234"
+const PAID_CARD_DIGITS = /\bcard\s+(?:(?:no\.?|number|ending(?:\s+(?:in|with))?)\s*)?[xX*]*(\d{4})\b/i;
+
+const bankKey = (bank: string | null) => (bank || '').trim().split(/\s+/)[0].toUpperCase();
+
+/**
+ * The card a bill payment went to, from the card's own message. SBI Card names
+ * the card but not its digits, so then it's the user's only card from that
+ * bank; with two, there's no telling which, and it's left unlinked.
+ */
+export const cardPaidInto = (cards: Card[], bank: string | null, body: string): Card | null => {
+  const digits = body.match(PAID_CARD_DIGITS)?.[1];
+  if (digits) return cards.find(c => c.last4 && digitsMatch(digits, c.last4)) || null;
+  const sameBank = cards.filter(c => c.is_credit_card && bankKey(bank) && bankKey(c.bank) === bankKey(bank));
+  return sameBank.length === 1 ? sameBank[0] : null;
+};

@@ -28,7 +28,7 @@ Welcome! This document defines operational standards, branch policies, and devel
   - `Review`: The queue of new transactions, as a list (swipe right or Mine, Split, Friend) or one by one (category, note, reward tier). `+` pastes an SMS by hand. Both views share `src/services/reviewQueue.tsx`.
   - `Cards`: Credit card dues, statements and rewards.
   - `Friends`: Split balances and contact settlement tracking.
-  - `Settings`: SMS setup, message log, backup and sync, appearance, tutorial, diagnostics.
+  - `Settings`: SMS setup, message log, backup and sync, appearance, tutorial, diagnostics. "Sorted for you" opens `Sorted`, which shows salary or card bill payments by month.
   - `Statements` is registered but not linked from anywhere: the bank statement parsers are still stubs that return nothing.
 - **Design system** (`app/src/components/ui/`): use its `Text`, `Pill`, `GlassCard`, `ToneCard`, `Icon`, `SheetPage` and so on rather than the React Native originals, so fonts and both themes apply.
 - **SMS Parsers** (`app/src/parsers/sms/`):
@@ -36,6 +36,13 @@ Welcome! This document defines operational standards, branch policies, and devel
   - Ingestion mechanisms:
     - iOS Shortcuts Automation via `IngestSMSIntent.swift` & `SharedSMSStore`.
     - Manual paste via `PasteSMSModal` on the Review screen (`ingestManualSMS`).
+  - `readSms` (`index.ts`) is the one way to read a message. New messages, pasted ones, the paste preview and re-reading stored ones all use it, so they agree. A bank without a parser goes to `generic.ts`, which leaves the bank empty rather than guess.
+  - `transactions.kind` (`kinds.ts`, `src/services/transactionKinds.ts`) says what the app sorted without asking. Rows with a kind skip Review.
+    - `card_payment`: a card bill being paid, from the bank's side or the card's. Not spending, because what the card bought is already counted.
+    - `salary`: from a payer the user picked, or a message that says salary. Payers are read back from the marked rows; there's no separate list.
+    - `ignored`: no money moved (due reminders, voucher codes, promotions), or another message already covers it. The IRCTC RWallet's own messages are here: only the bank debit that loads it counts.
+    - `plain`: the user said it's none of these, so it's never sorted again.
+  - After changing what a parser reads, bump `READER_VERSION` in `src/services/reparseMessages.ts` so stored messages are read again once.
   - Deduplication: Handled via bank reference numbers (`extractReference`) and content hashing (`contentKey`).
 - **Statement Parsers** (`app/src/parsers/statements/`):
   - Bank statement PDF/CSV/Excel ingestion.

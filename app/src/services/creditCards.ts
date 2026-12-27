@@ -1,7 +1,7 @@
 import { db } from '../db/schema';
 import { getSetting, setSetting } from './appSettings';
 import { repriceForeignSpends } from './exchangeRates';
-import { Card, matchCard } from './cardMatching';
+import { Card, cardPaidInto, matchCard } from './cardMatching';
 import {
   buildCardOverview,
   CardOverview,
@@ -82,12 +82,19 @@ export const rematchCardTransactions = async (resetCardId?: string): Promise<num
   }
 
   const pending = rowsOf(
-    await db.execute('SELECT id, sender, sms_body FROM transactions WHERE card_id IS NULL AND sms_body IS NOT NULL')
+    // The bank account's side of a bill payment isn't a spend on any card.
+    await db.execute(
+      `SELECT id, sender, sms_body, bank, kind FROM transactions
+       WHERE card_id IS NULL AND sms_body IS NOT NULL AND NOT (type = 'debit' AND COALESCE(kind, '') = 'card_payment')`
+    )
   );
   let matched = 0;
   for (const txn of pending) {
     const body: string = txn.sms_body || '';
-    const card = matchCard(cards, txn.sender || '', body) || matchCard(cards, txn.sender || '', body.replace(/\s+/g, ' '));
+    const card =
+      txn.kind === 'card_payment'
+        ? cardPaidInto(cards, txn.bank, body)
+        : matchCard(cards, txn.sender || '', body) || matchCard(cards, txn.sender || '', body.replace(/\s+/g, ' '));
     if (card) {
       // Re-checked so a row linked by something else meanwhile (sync, ingest) is never overwritten.
       await db.execute('UPDATE transactions SET card_id = ? WHERE id = ? AND card_id IS NULL', [card.id, txn.id]);

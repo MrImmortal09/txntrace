@@ -365,9 +365,13 @@ export const matchCreditToContact = async (
  * A merchant/payer name that's clearly a business, not a person, is never
  * worth prompting the user to match to a contact.
  */
+/** A name the parsers fell back to because the message didn't give one. */
+export const looksUnknown = (name: string | null | undefined): boolean => !name?.trim() || /^unknown\b/i.test(name.trim());
+
 export const looksLikePersonName = (name: string | null | undefined): boolean => {
-  if (!name) return false;
-  if (/unknown .* merchant/i.test(name)) return false;
+  if (!name || looksUnknown(name)) return false;
+  // "Mobile ••12345", or a UPI address made of a phone number.
+  if (/\d{4,}/.test(name)) return false;
   if (/\b(pvt|ltd|llp|inc|inc\.|inc\b|technologies|services|solutions|foods|store|mart|shop|restaurant|hotel|enterprises|traders|infra|payments|payment|gateway)\b/i.test(name)) {
     return false;
   }

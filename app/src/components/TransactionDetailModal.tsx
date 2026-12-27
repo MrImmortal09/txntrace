@@ -7,7 +7,10 @@ import { formatAcceleratedSplit, formatTierRate, formatUnits } from '../services
 import RewardTierPicker from './RewardTierPicker';
 import TransactionEditForm from './TransactionEditForm';
 import ReportParseForm from './ReportParseForm';
+import { confirmSalary } from './confirmSalary';
 import { getAuthToken } from '../services/webSync';
+import { setTransactionKind, unsortTransaction } from '../services/transactionKinds';
+import type { TransactionKind } from '../parsers/sms/kinds';
 import { formatCategoryName } from '../constants/categories';
 import { formatDayTime, formatMoney } from '../utils/format';
 import { ON_TONE } from '../theme/colors';
@@ -36,6 +39,7 @@ export interface TransactionRow {
   original_amount?: number | null;
   fx_rate?: number | null;
   fx_markup?: number | null;
+  kind?: TransactionKind | null;
 }
 
 /** "USD 1.00 at ₹93.47 + 3.5% markup", for a spend made in another currency. */
@@ -54,6 +58,8 @@ interface Props {
   onClose: () => void;
   /** Shows an Edit button for category and note; called with the saved row. */
   onEdited?: (updated: TransactionRow) => void;
+  /** Lets it be marked as salary or a card bill, or un-marked; called with every row that changed. */
+  onSorted?: (ids: string[]) => void;
 }
 
 const SOURCES: Record<string, string> = {
@@ -139,7 +145,75 @@ const CardRewardRow = ({ transactionId, cardId, amount }: { transactionId: strin
   );
 };
 
-const TransactionDetailModal = ({ transaction, onClose, onEdited }: Props) => {
+const SORTED = {
+  salary: { icon: 'hand-coins', title: 'Salary', note: 'Kept under Settings → Salary.', undo: 'Not salary' },
+  card_payment: {
+    icon: 'credit-card',
+    title: 'Card bill payment',
+    note: 'Not counted as spending. What the card bought already is.',
+    undo: 'Not a bill',
+  },
+} as const;
+
+/** What the app took it for, with a way to correct it, or a way to say so when it took it for nothing. */
+const KindRow = ({ transaction, onSorted }: { transaction: TransactionRow; onSorted: (ids: string[]) => void }) => {
+  const { colors } = useTheme();
+  const { id, kind, type, card_id } = transaction;
+
+  const save = async (write: Promise<void>) => {
+    try {
+      await write;
+      onSorted([id]);
+    } catch (error) {
+      console.error('Failed to sort the transaction:', error);
+      Alert.alert('That didn’t save', 'Please try again.');
+    }
+  };
+
+  if (kind === 'salary' || kind === 'card_payment') {
+    const { icon, title, note, undo } = SORTED[kind];
+    return (
+      <View style={[styles.box, styles.kind, { backgroundColor: colors.field }]}>
+        <Icon name={icon} color={colors.text} size={20} />
+        <View style={styles.flex}>
+          <Text style={[styles.rewardTier, { color: colors.text }]}>{title}</Text>
+          <Text style={[styles.boxLabel, { color: colors.textSecondary }]}>{note}</Text>
+        </View>
+        <Pill
+          label={undo}
+          kind="soft"
+          small
+          onPress={() => save(unsortTransaction(id))}
+          accessibilityLabel={`${undo}. Moves it to Review.`}
+        />
+      </View>
+    );
+  }
+
+  // On a card, money out is a spend and money in is a refund.
+  if (card_id) return null;
+  return type === 'credit' ? (
+    <Pill
+      style={styles.sort}
+      label="This is my salary"
+      icon="hand-coins"
+      kind="soft"
+      small
+      onPress={() => confirmSalary(transaction, onSorted)}
+    />
+  ) : (
+    <Pill
+      style={styles.sort}
+      label="This paid a card bill"
+      icon="credit-card"
+      kind="soft"
+      small
+      onPress={() => save(setTransactionKind(id, 'card_payment'))}
+    />
+  );
+};
+
+const TransactionDetailModal = ({ transaction, onClose, onEdited, onSorted }: Props) => {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
@@ -325,6 +399,7 @@ const TransactionDetailModal = ({ transaction, onClose, onEdited }: Props) => {
         />
       ) : (
         <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
+          {onSorted ? <KindRow transaction={transaction} onSorted={onSorted} /> : null}
           {transaction.card_id && transaction.type === 'debit' ? (
             <CardRewardRow transactionId={transaction.id} cardId={transaction.card_id} amount={transaction.amount} />
           ) : null}
@@ -421,6 +496,8 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 0, flexShrink: 1 },
   box: { borderRadius: 18, padding: 14 },
   boxLabel: { fontSize: 13 },
+  kind: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 6 },
+  sort: { alignSelf: 'flex-start', marginBottom: 6 },
   reward: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 6 },
   rewardTier: { fontSize: 15, fontWeight: '600', lineHeight: 20, marginTop: 2 },
   rewardSplit: { fontSize: 13, fontWeight: '600', marginTop: 3 },
