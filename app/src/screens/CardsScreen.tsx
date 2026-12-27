@@ -5,6 +5,7 @@ import { useTheme } from '../theme/ThemeProvider';
 import { ON_TONE } from '../theme/colors';
 import BankIcon from '../components/BankIcon';
 import CardEditModal from '../components/CardEditModal';
+import { confirmPaid } from '../components/confirmPaid';
 import {
   CardHead,
   DotNumber,
@@ -149,20 +150,19 @@ const CardsScreen = () => {
             ]
           : [];
         return (
-          <TouchableOpacity
-            key={card.id}
-            onPress={() => navigation.navigate('CardDetail', { cardId: card.id })}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel={`${card.name}, ${
-              !overview
-                ? 'needs a statement date'
-                : overview.toPay > 0
-                  ? `${formatRupees(overview.toPay)} to pay, ${dueLabel(days)}`
-                  : 'paid'
-            }`}
-          >
-            <GlassCard>
+          <GlassCard key={card.id}>
+            <TouchableOpacity
+              onPress={() => navigation.navigate('CardDetail', { cardId: card.id })}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={`${card.name}, ${
+                !overview
+                  ? 'needs a statement date'
+                  : overview.toPay > 0
+                    ? `${formatRupees(overview.toPay)} to pay, ${dueLabel(days)}`
+                    : 'paid'
+              }`}
+            >
               <View style={styles.head}>
                 <View style={[styles.bank, { backgroundColor: colors.logoTile }]}>
                   <BankIcon bank={card.bank || card.name} size={24} />
@@ -188,6 +188,8 @@ const CardsScreen = () => {
                         kind={days <= 3 ? 'danger' : 'soft'}
                         label={`${formatShortDate(overview.dueDate)} · ${dueLabel(days)}`}
                       />
+                    ) : overview.markedPaidAt ? (
+                      <Tag kind="lime" icon="check" label="Marked as paid" />
                     ) : null}
                   </View>
                   {used !== null ? (
@@ -210,14 +212,27 @@ const CardsScreen = () => {
               ) : (
                 <Text style={[styles.setup, { color: colors.warning }]}>Add a statement date to see what’s due.</Text>
               )}
-            </GlassCard>
-          </TouchableOpacity>
+            </TouchableOpacity>
+            {/* Beside the row rather than in it, or VoiceOver couldn't reach it. */}
+            {overview && overview.toPay > 0 ? (
+              <Pill
+                style={styles.paid}
+                label="Mark as paid"
+                icon="check"
+                kind="soft"
+                small
+                accessibilityLabel={`Mark ${card.name}’s bill as paid`}
+                onPress={() => confirmPaid(card, overview, load)}
+              />
+            ) : null}
+          </GlassCard>
         );
       })}
 
       {rows.length > 0 ? (
         <Text style={[styles.footnote, { color: colors.textSecondary }]}>
-          Worked out from your bank’s messages. If a statement shows a different total, open the card and enter it.
+          Worked out from your bank’s messages. If a payment is missing, mark the bill as paid. If a
+          statement shows a different total, open the card and enter it.
         </Text>
       ) : null}
 
@@ -245,6 +260,7 @@ const styles = StyleSheet.create({
   due: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 16 },
   amount: { flexShrink: 1, fontSize: 25, fontWeight: '700', letterSpacing: -0.6 },
   limit: { marginTop: 12, gap: 5 },
+  paid: { marginTop: 14 },
   figures: { flexDirection: 'row', gap: 10, borderTopWidth: 1, marginTop: 14, paddingTop: 12 },
   figureLabel: { fontSize: 13 },
   figure: { fontSize: 15, fontWeight: '700', marginTop: 2 },

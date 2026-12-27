@@ -285,6 +285,8 @@ def init_db() -> None:
         # Whether the phone took it for a card bill payment or salary. Stored so
         # a restore doesn't put them back in Review and in the totals.
         conn.execute("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS kind TEXT")
+        # When the user marked a card statement's bill as paid.
+        conn.execute("ALTER TABLE card_statements ADD COLUMN IF NOT EXISTS paid_at TEXT")
         # The foreign amount the app read, for a reported spend in another currency.
         conn.execute("ALTER TABLE parse_reports ADD COLUMN IF NOT EXISTS parsed_currency TEXT")
         conn.execute("ALTER TABLE parse_reports ADD COLUMN IF NOT EXISTS parsed_original_amount REAL")

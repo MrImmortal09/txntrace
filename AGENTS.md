@@ -26,7 +26,7 @@ Welcome! This document defines operational standards, branch policies, and devel
 - **Navigation** (`app/src/screens/TabNavigator.tsx`): four tabs, with Settings opening over them from the gear on Home.
   - `Home`: How the month is going, where the money went, card dues, friend balances and every confirmed spend.
   - `Review`: The queue of new transactions, as a list (swipe right or Mine, Split, Friend) or one by one (category, note, reward tier). `+` pastes an SMS by hand. Both views share `src/services/reviewQueue.tsx`.
-  - `Cards`: Credit card dues, statements and rewards.
+  - `Cards`: Credit card dues, statements and rewards. A bill can be marked paid by hand: that sets `card_statements.paid_at` for one statement and adds no payment, so the bank's message arriving later isn't counted twice.
   - `Friends`: Split balances and contact settlement tracking.
   - `Settings`: SMS setup, message log, backup and sync, appearance, tutorial, diagnostics. "Sorted for you" opens `Sorted`, which shows salary or card bill payments by month.
   - `Statements` is registered but not linked from anywhere: the bank statement parsers are still stubs that return nothing.

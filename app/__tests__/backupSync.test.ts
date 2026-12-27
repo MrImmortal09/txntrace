@@ -76,9 +76,9 @@ jest.mock('../src/db/schema', () => ({
         return { rowsAffected: 1 };
       }
       if (normalizedQ.startsWith('INSERT OR REPLACE INTO CARD_STATEMENTS')) {
-        const [id, card_id, statement_date, billed_amount, created_at] = params;
+        const [id, card_id, statement_date, billed_amount, created_at, paid_at] = params;
         dbStore.card_statements = dbStore.card_statements.filter(c => c.id !== id);
-        dbStore.card_statements.push({ id, card_id, statement_date, billed_amount, created_at });
+        dbStore.card_statements.push({ id, card_id, statement_date, billed_amount, created_at, paid_at });
         return { rowsAffected: 1 };
       }
       if (normalizedQ.startsWith('DELETE FROM CARDS')) {
@@ -303,7 +303,7 @@ describe('Cloud Backup & Server Conflict Resolution', () => {
       created_at: '2026-09-12T13:00:00Z',
     });
     dbStore.reward_entries.push({ id: 're_1', card_id: 'card_1', kind: 'received', cycle_key: '2026-09-05', units: 120, amount: 120 });
-    dbStore.card_statements.push({ id: 'card_1:2026-09-05', card_id: 'card_1', statement_date: '2026-09-05', billed_amount: 18450 });
+    dbStore.card_statements.push({ id: 'card_1:2026-09-05', card_id: 'card_1', statement_date: '2026-09-05', billed_amount: 18450, paid_at: '2026-09-20T10:00:00Z' });
 
     let uploadedPayload: any = null;
     (globalThis as any).fetch = jest.fn(async (url: string, opts: any) => {
@@ -341,7 +341,7 @@ describe('Cloud Backup & Server Conflict Resolution', () => {
     expect(uploadedPayload.settlements.length).toBe(1);
     expect(uploadedPayload.settlements[0].id).toBe('st_1');
     expect(uploadedPayload.reward_entries).toEqual([expect.objectContaining({ id: 're_1', units: 120 })]);
-    expect(uploadedPayload.card_statements).toEqual([expect.objectContaining({ id: 'card_1:2026-09-05', billed_amount: 18450 })]);
+    expect(uploadedPayload.card_statements).toEqual([expect.objectContaining({ id: 'card_1:2026-09-05', billed_amount: 18450, paid_at: '2026-09-20T10:00:00Z' })]);
     // Only the friends in splits and settlements, once each: never the phone's contacts.
     expect(uploadedPayload.contacts).toEqual([{ id: 'c_1', name: 'Rahul' }]);
   });
@@ -419,7 +419,7 @@ describe('Cloud Backup & Server Conflict Resolution', () => {
           status: 200,
           json: async () => ({
             reward_entries: [{ id: 're_1', card_id: 'card_1', kind: 'received', cycle_key: '2026-09-05', units: 120, amount: 120 }],
-            card_statements: [{ id: 'card_1:2026-09-05', card_id: 'card_1', statement_date: '2026-09-05', billed_amount: 18450 }],
+            card_statements: [{ id: 'card_1:2026-09-05', card_id: 'card_1', statement_date: '2026-09-05', billed_amount: 18450, paid_at: '2026-09-20T10:00:00Z' }],
           }),
         } as any;
       }
@@ -482,7 +482,7 @@ describe('Cloud Backup & Server Conflict Resolution', () => {
       origin: 'app',
     });
     expect(dbStore.reward_entries).toEqual([expect.objectContaining({ id: 're_1', units: 120 })]);
-    expect(dbStore.card_statements).toEqual([expect.objectContaining({ id: 'card_1:2026-09-05', billed_amount: 18450 })]);
+    expect(dbStore.card_statements).toEqual([expect.objectContaining({ id: 'card_1:2026-09-05', billed_amount: 18450, paid_at: '2026-09-20T10:00:00Z' })]);
     expect(dbStore.splits.some(s => s.id === 'split_server_1')).toBe(true);
     expect(dbStore.settlements.some(st => st.id === 'settle_server_1')).toBe(true);
   });

@@ -1304,6 +1304,7 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                 cs.get("statement_date"),
                 cs.get("billed_amount"),
                 cs.get("created_at") or now,
+                cs.get("paid_at"),
                 user_id,
             )
             for cs in card_statements
@@ -1312,13 +1313,14 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
         if statement_records:
             cur.executemany(
                 """INSERT INTO card_statements
-                   (id, card_id, statement_date, billed_amount, created_at, user_id)
-                   VALUES (%s, %s, %s, %s, %s, %s)
+                   (id, card_id, statement_date, billed_amount, created_at, paid_at, user_id)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s)
                    ON CONFLICT (id) DO UPDATE SET
                      card_id = EXCLUDED.card_id,
                      statement_date = EXCLUDED.statement_date,
                      billed_amount = EXCLUDED.billed_amount,
                      created_at = EXCLUDED.created_at,
+                     paid_at = EXCLUDED.paid_at,
                      user_id = EXCLUDED.user_id
                    WHERE card_statements.user_id = EXCLUDED.user_id""",
                 statement_records,

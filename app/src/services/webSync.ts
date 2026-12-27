@@ -784,9 +784,9 @@ export const syncCardHistoryFromServer = async (): Promise<{ rewardEntries: numb
   }
   for (const s of cardStatements) {
     await db.execute(
-      `INSERT OR REPLACE INTO card_statements (id, card_id, statement_date, billed_amount, created_at)
-       VALUES (?, ?, ?, ?, ?)`,
-      [s.id, s.card_id, s.statement_date, s.billed_amount, s.created_at]
+      `INSERT OR REPLACE INTO card_statements (id, card_id, statement_date, billed_amount, created_at, paid_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [s.id, s.card_id, s.statement_date, s.billed_amount, s.created_at, s.paid_at ?? null]
     );
   }
   return { rewardEntries: rewardEntries.length, cardStatements: cardStatements.length };

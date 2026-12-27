@@ -333,6 +333,8 @@ export interface CardOverview {
   billedIsManual: boolean;
   paidSinceStatement: number;
   toPay: number;
+  /** When the user marked the bill paid; null if they haven't, or if the payments seen already cover it. */
+  markedPaidAt: string | null;
   rewards: Map<string, TxnReward>;
   /** Points/cashback credited through the last statement (logged actuals win over estimates), minus redemptions. */
   balanceUnits: number;
@@ -347,6 +349,8 @@ export interface OverviewInput {
   entries: RewardEntry[];
   /** Manually entered statement amounts, keyed by statement date. */
   billedOverrides: Record<string, number>;
+  /** When each statement was marked paid by hand, keyed by statement date. */
+  paidStatements?: Record<string, string>;
   today?: Date;
 }
 
@@ -357,6 +361,7 @@ export const buildCardOverview = ({
   txns,
   entries,
   billedOverrides,
+  paidStatements = {},
   today = new Date(),
 }: OverviewInput): CardOverview => {
   const rewards = program ? computeRewards(program, statementDay, txns) : new Map<string, TxnReward>();
@@ -443,6 +448,10 @@ export const buildCardOverview = ({
   const billedIsManual = billedOverrides[lastKey] !== undefined;
   // Relies on last.netSpend having been set in the cycles.values() loop above — must stay after it.
   const billed = billedIsManual ? billedOverrides[lastKey] : Math.max(0, last.netSpend);
+  // Kept apart from the payments rather than added to them, so the bank's
+  // message turning up after the bill was marked can't count it twice.
+  const unpaid = Math.max(0, billed - paidSinceStatement);
+  const markedPaidAt = unpaid > 0 ? paidStatements[lastKey] ?? null : null;
 
   return {
     current: cycles.get(currentKey)!,
@@ -453,7 +462,8 @@ export const buildCardOverview = ({
     billed,
     billedIsManual,
     paidSinceStatement,
-    toPay: Math.max(0, billed - paidSinceStatement),
+    toPay: markedPaidAt ? 0 : unpaid,
+    markedPaidAt,
     rewards,
     balanceUnits: Math.max(0, creditedUnits - redeemedUnits),
     redeemedUnits,

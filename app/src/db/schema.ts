@@ -152,10 +152,18 @@ export const setupDatabase = async () => {
       id TEXT PRIMARY KEY, -- card_id:statement_date
       card_id TEXT,
       statement_date TEXT,
-      billed_amount REAL,
+      billed_amount REAL, -- NULL when only paid_at is set
       created_at TEXT
     );
   `);
+
+  // When the user said this statement's bill was paid. For cards whose bank
+  // sends no payment message, or one that doesn't say which card.
+  try {
+    await db.execute(`ALTER TABLE card_statements ADD COLUMN paid_at TEXT;`);
+  } catch {
+    // Column already exists
+  }
 
   await db.execute(`
     CREATE TABLE IF NOT EXISTS sms_log (

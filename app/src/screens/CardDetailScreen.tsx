@@ -6,6 +6,7 @@ import { ON_TONE } from '../theme/colors';
 import { formatMoney } from '../utils/format';
 import CardEditModal from '../components/CardEditModal';
 import AmountPromptModal from '../components/AmountPromptModal';
+import { confirmPaid } from '../components/confirmPaid';
 import RewardTierPicker from '../components/RewardTierPicker';
 import TransactionDetailModal, { TransactionRow } from '../components/TransactionDetailModal';
 import {
@@ -35,6 +36,7 @@ import {
   loadRewardEntries,
   setReceivedReward,
   setStatementAmount,
+  setStatementPaid,
   setTransactionRewardTier,
 } from '../services/creditCards';
 import {
@@ -121,6 +123,16 @@ const CardDetailScreen = () => {
     }
     setPrompt(null);
     load();
+  };
+
+  const undoPaid = async () => {
+    if (!overview) return;
+    try {
+      await setStatementPaid(card.id, toDateKey(overview.lastStatementDate), false);
+      load();
+    } catch (e: any) {
+      Alert.alert('That didn’t save', e.message || String(e));
+    }
   };
 
   const confirmDeleteEntry = (entry: RewardEntry) => {
@@ -278,7 +290,11 @@ const CardDetailScreen = () => {
             <DotNumber value={formatMoney(overview.toPay)} color={ON_TONE.text} maxWidth={width - 72} />
             <View style={styles.tiles}>
               <Tile label={`Billed ${formatShortDate(overview.lastStatementDate)}`} value={formatMoney(overview.billed)} />
-              <Tile label="Paid since" value={formatMoney(overview.paidSinceStatement)} />
+              {overview.markedPaidAt ? (
+                <Tile label="Marked as paid" value={formatShortDate(parseTxnDate(overview.markedPaidAt))} />
+              ) : (
+                <Tile label="Paid since" value={formatMoney(overview.paidSinceStatement)} />
+              )}
             </View>
             <View style={[styles.tiles, styles.tilesNext]}>
               <Tile label="Not billed yet" value={formatMoney(unbilled)} />
@@ -300,6 +316,17 @@ const CardDetailScreen = () => {
                 onPress={() => setPrompt({ kind: 'statement' })}
               />
             </View>
+            {overview.toPay > 0 ? (
+              <Pill
+                style={styles.paid}
+                label="Mark as paid"
+                icon="check"
+                kind="onTone"
+                onPress={() => confirmPaid(card, overview, load)}
+              />
+            ) : overview.markedPaidAt ? (
+              <Pill style={styles.paid} label="Not paid yet" kind="onToneSoft" onPress={undoPaid} />
+            ) : null}
           </ToneCard>
 
           {program && !program.autoCredit ? (
@@ -525,6 +552,7 @@ const styles = StyleSheet.create({
   tilesNext: { marginTop: 7 },
   billed: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14 },
   billedNote: { flex: 1, color: ON_TONE.soft, fontSize: 13.5, lineHeight: 18 },
+  paid: { marginTop: 14 },
   balance: { fontSize: 26, fontWeight: '700', letterSpacing: -0.6 },
   worth: { fontSize: 15, fontWeight: '500', letterSpacing: 0 },
   redeem: { marginTop: 14, marginBottom: 6 },

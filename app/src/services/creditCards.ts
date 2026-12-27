@@ -204,23 +204,24 @@ const loadCardTxns = async (cardId: string): Promise<RewardTxn[]> =>
 export const loadRewardEntries = async (cardId: string): Promise<RewardEntry[]> =>
   rowsOf(await db.execute('SELECT * FROM reward_entries WHERE card_id = ? ORDER BY date DESC', [cardId]));
 
-const loadBilledOverrides = async (cardId: string): Promise<Record<string, number>> => {
-  const overrides: Record<string, number> = {};
-  for (const row of rowsOf(
-    await db.execute('SELECT statement_date, billed_amount FROM card_statements WHERE card_id = ?', [cardId])
-  )) {
-    overrides[row.statement_date] = row.billed_amount;
+/** What the user has said about a card's statements: the real amount, and which are paid. */
+const loadStatementNotes = async (cardId: string) => {
+  const billedOverrides: Record<string, number> = {};
+  const paidStatements: Record<string, string> = {};
+  for (const row of rowsOf(await db.execute('SELECT * FROM card_statements WHERE card_id = ?', [cardId]))) {
+    if (row.billed_amount !== null && row.billed_amount !== undefined) billedOverrides[row.statement_date] = row.billed_amount;
+    if (row.paid_at) paidStatements[row.statement_date] = row.paid_at;
   }
-  return overrides;
+  return { billedOverrides, paidStatements };
 };
 
 /** Null when the card has no statement day yet — there's no cycle to compute dues against. */
 export const getCardOverview = async (card: CreditCard): Promise<CardOverview | null> => {
   if (!card.statement_day) return null;
-  const [txns, entries, billedOverrides] = await Promise.all([
+  const [txns, entries, notes] = await Promise.all([
     loadCardTxns(card.id),
     loadRewardEntries(card.id),
-    loadBilledOverrides(card.id),
+    loadStatementNotes(card.id),
   ]);
   return buildCardOverview({
     statementDay: card.statement_day,
@@ -228,7 +229,7 @@ export const getCardOverview = async (card: CreditCard): Promise<CardOverview | 
     program: card.program,
     txns,
     entries,
-    billedOverrides,
+    ...notes,
   });
 };
 
@@ -239,19 +240,30 @@ export const setTransactionRewardTier = async (txnId: string, tierId: string | n
   await db.execute('UPDATE transactions SET reward_tier = ? WHERE id = ?', [tierId, txnId]);
 };
 
-export const setStatementAmount = async (cardId: string, statementDate: string, amount: number | null) => {
+/** Sets one thing about a statement, leaving the other as it was. A row that says nothing is dropped. */
+const noteOnStatement = async (
+  cardId: string,
+  statementDate: string,
+  column: 'billed_amount' | 'paid_at',
+  value: number | string | null
+) => {
   const id = `${cardId}:${statementDate}`;
-  if (amount === null) {
-    await db.execute('DELETE FROM card_statements WHERE id = ?', [id]);
-    return;
-  }
   await db.execute(
-    `INSERT INTO card_statements (id, card_id, statement_date, billed_amount, created_at)
+    `INSERT INTO card_statements (id, card_id, statement_date, ${column}, created_at)
      VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET billed_amount = excluded.billed_amount`,
-    [id, cardId, statementDate, amount, new Date().toISOString()]
+     ON CONFLICT(id) DO UPDATE SET ${column} = excluded.${column}`,
+    [id, cardId, statementDate, value, new Date().toISOString()]
   );
+  await db.execute('DELETE FROM card_statements WHERE id = ? AND billed_amount IS NULL AND paid_at IS NULL', [id]);
 };
+
+/** Pass null to go back to the amount worked out from messages. */
+export const setStatementAmount = (cardId: string, statementDate: string, amount: number | null) =>
+  noteOnStatement(cardId, statementDate, 'billed_amount', amount);
+
+/** Marks one statement's bill as paid, or undoes it. The next statement isn't affected. */
+export const setStatementPaid = (cardId: string, statementDate: string, paid: boolean) =>
+  noteOnStatement(cardId, statementDate, 'paid_at', paid ? new Date().toISOString() : null);
 
 export const addRewardEntry = async (entry: Omit<RewardEntry, 'id' | 'date'> & { date?: string }) => {
   const now = new Date().toISOString();
