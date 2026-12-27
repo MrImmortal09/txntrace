@@ -28,3 +28,7 @@ The source is public under the [PolyForm Noncommercial License 1.0.0](LICENSE.md
 Because it doesn't allow commercial use, this is a source-available licence, not an open source one. Parts from other projects keep their own licences, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 TxnTrace isn't affiliated with or endorsed by any bank.
+
+## Help
+
+Something not working, or a bank message read wrong? [Open an issue](https://github.com/MrImmortal09/txntrace/issues) or write to reach.oms2004@gmail.com. Please take names and account numbers out of any message you share.
