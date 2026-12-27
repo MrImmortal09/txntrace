@@ -43,6 +43,22 @@ ADMIN_USER_IDS = {
     f"user_{phone.strip()}" for phone in os.environ.get("ADMIN_PHONES", "").split(",") if phone.strip()
 }
 
+# A sign-in for app store reviewers, who can't receive a WhatsApp code: this
+# number is never messaged and its code is always REVIEW_CODE. It opens only
+# its own account, like any other number. Off unless both are set, the code is
+# six digits and the number isn't an admin's. Use a number that starts with 0
+# to 5, which no Indian mobile does.
+REVIEW_PHONE = os.environ.get("REVIEW_PHONE", "").strip()
+REVIEW_CODE = os.environ.get("REVIEW_CODE", "").strip()
+REVIEW_LOGIN = (
+    len(REVIEW_PHONE) == 10
+    and REVIEW_PHONE.isdigit()
+    and REVIEW_PHONE[0] in "012345"
+    and len(REVIEW_CODE) == 6
+    and REVIEW_CODE.isdigit()
+    and f"user_{REVIEW_PHONE}" not in ADMIN_USER_IDS
+)
+
 # How long a website sign-in lasts. App tokens never expire (the app signs in
 # once), but the website is the admin portal, so its sessions do.
 WEB_SESSION = timedelta(days=7)
@@ -133,9 +149,13 @@ async def request_otp(payload: dict):
         raise HTTPException(status_code=429, detail="Too many codes asked for this number. Try again in an hour.")
     OTP_REQUESTS[phone] = recent + [now]
 
-    otp = f"{secrets.randbelow(900_000) + 100_000}"
+    reviewer = REVIEW_LOGIN and phone == REVIEW_PHONE
+    otp = REVIEW_CODE if reviewer else f"{secrets.randbelow(900_000) + 100_000}"
     OTP_STORE[phone] = {"code": otp, "expires": now + OTP_TTL, "attempts": 0}
-    
+
+    if reviewer:
+        return {"success": True}
+
     if not WA_SERVER_URL or not WA_API_KEY:
         print(f"Mock OTP for {phone}: {otp}")
         return {"success": True, "mock": True}

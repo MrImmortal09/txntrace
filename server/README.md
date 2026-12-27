@@ -69,6 +69,7 @@ The other settings in `.env.example`:
 | `JWT_SECRET` | Signs sign-in tokens. |
 | `WA_SERVER_URL`, `WA_API_KEY` | The WhatsApp server that sends sign-in codes. Unset, codes are printed to the log instead. |
 | `ADMIN_PHONES` | Comma-separated 10-digit numbers allowed to open the website. Unset, nobody can. |
+| `REVIEW_PHONE`, `REVIEW_CODE` | Optional sign-in for app store reviewers, who can't receive a WhatsApp code. A 10-digit number starting with 0 to 5, which no Indian mobile does, and a random 6-digit code. It opens only its own account. The deploy workflow writes both from the repository secrets of the same names; delete those and deploy again to turn it off. |
 | `API_NINJAS_KEY` | [API Ninjas](https://api-ninjas.com) key. The server fetches INR rates for about 30 currencies once a day with it and serves them to the app at `/api/exchange-rates`, so foreign-currency card spends can be priced in rupees. |
 
 Restart the service after changing `.env`; it's only read at startup.

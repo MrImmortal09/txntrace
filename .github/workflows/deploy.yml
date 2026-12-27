@@ -17,7 +17,11 @@ jobs:
     steps:
       - name: SSH in and redeploy
         uses: appleboy/ssh-action@v1
+        env:
+          REVIEW_PHONE: ${{ secrets.REVIEW_PHONE }}
+          REVIEW_CODE: ${{ secrets.REVIEW_CODE }}
         with:
+          envs: REVIEW_PHONE,REVIEW_CODE
           host: ${{ secrets.ORACLE_VM_HOST }}
           username: ${{ secrets.ORACLE_VM_USER }}
           key: ${{ secrets.ORACLE_VM_SSH_KEY }}
@@ -28,4 +32,11 @@ jobs:
             cd server
             source .venv/bin/activate
             pip install -r requirements.txt
+            # The app store reviewers' sign-in follows the two repository secrets:
+            # delete them and deploy again to turn it off.
+            sed -i '/^REVIEW_PHONE=/d;/^REVIEW_CODE=/d' .env
+            if [ -n "$REVIEW_PHONE" ] && [ -n "$REVIEW_CODE" ]; then
+              [ -z "$(tail -c1 .env)" ] || echo >> .env
+              printf 'REVIEW_PHONE=%s\nREVIEW_CODE=%s\n' "$REVIEW_PHONE" "$REVIEW_CODE" >> .env
+            fi
             sudo systemctl restart txntrace

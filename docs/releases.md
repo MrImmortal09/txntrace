@@ -73,13 +73,13 @@ TestFlight doesn't need any of this. App Review does. In App Store Connect:
   | Phone Number | The sign-in |
   | Other Financial Info | Transactions, balances and cards |
   | Emails or Text Messages | The SMS text of each transaction |
-  | Contacts | Contact names, pushed up on sync |
+  | Contacts | Names of the friends in splits and payments, pushed up on sync. The rest of the phone's contacts never are |
   | Precise Location | A transaction's location, when the Shortcuts automation passes one |
   | Other User Content | Notes, splits and settlements |
 
   All of it leaves the phone only after the user signs in to Cloud Backup & Sync, but Apple counts it as collected all the same.
 - **Account deletion:** Settings → Cloud Backup & Sync → **Delete Account** shows once signed in. It calls `DELETE /api/account`, which deletes the account and everything stored for it, and the account's token stops working.
-- **Sign-in for the reviewer:** there is no demo account yet. The sign-in code is random and goes over WhatsApp to an Indian mobile number, which a reviewer can't receive. Say in the App Review notes that signing in is optional and only needed for Cloud Backup & Sync. If Apple asks for an account anyway, the server needs a fixed number and code for review first.
+- **Sign-in for the reviewer:** the usual code goes over WhatsApp to an Indian mobile number, which a reviewer can't receive. The repository secrets `REVIEW_PHONE` and `REVIEW_CODE`, which the deploy workflow copies to the server's `.env`, give one made-up number a fixed code instead. Put both in the App Review notes, and say that signing in is optional and only needed for Cloud Backup & Sync.
 
 ## Update priority
 
