@@ -18,6 +18,11 @@
       },
     };
   </script>
+  <script>
+    // For any text put into innerHTML. Messages, merchants, names and statement
+    // rows are other people's words, and could hold HTML that runs as the admin.
+    const esc = (value) => String(value).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+  </script>
 </head>
 <body class="min-h-screen bg-gray-50 text-gray-900">
   <nav class="border-b border-gray-200 bg-white">
