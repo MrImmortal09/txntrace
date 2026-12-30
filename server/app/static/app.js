@@ -20,7 +20,7 @@ function renderReviewTable() {
     tr.innerHTML = `
       <td class="px-4 py-3 whitespace-nowrap text-gray-600">${fmtDate(row.date)}</td>
       <td class="px-4 py-3">
-        <input data-idx="${i}" data-field="merchant" value="${row.merchant ? row.merchant.replace(/"/g, '&quot;') : ''}"
+        <input data-idx="${i}" data-field="merchant" value="${esc(row.merchant || '')}"
                class="w-full rounded border border-transparent bg-transparent px-1 py-0.5 hover:border-gray-200 focus:border-brand focus:outline-none" />
       </td>
       <td class="px-4 py-3">
@@ -78,7 +78,7 @@ function openRowDetail(idx) {
   Object.entries(fields).forEach(([label, value]) => {
     if (value === null || value === undefined || value === '') return;
     fieldsEl.insertAdjacentHTML('beforeend',
-      `<div class="flex justify-between gap-4"><dt class="text-gray-500">${label}</dt><dd class="text-right text-gray-900 break-words">${value}</dd></div>`);
+      `<div class="flex justify-between gap-4"><dt class="text-gray-500">${label}</dt><dd class="text-right text-gray-900 break-words">${esc(value)}</dd></div>`);
   });
 
   const rawEl = document.getElementById('detail-raw-fields');
@@ -86,7 +86,7 @@ function openRowDetail(idx) {
   Object.entries(row.raw || {}).forEach(([key, value]) => {
     if (value === null || value === undefined || value === '') return;
     rawEl.insertAdjacentHTML('beforeend',
-      `<div class="flex justify-between gap-4"><dt class="text-gray-500">${key}</dt><dd class="text-right text-gray-900 break-words">${value}</dd></div>`);
+      `<div class="flex justify-between gap-4"><dt class="text-gray-500">${esc(key)}</dt><dd class="text-right text-gray-900 break-words">${esc(value)}</dd></div>`);
   });
 
   document.getElementById('detail-overlay').classList.remove('hidden');

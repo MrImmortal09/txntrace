@@ -19,10 +19,10 @@
     </thead>
     <tbody class="divide-y divide-gray-100">
       {% for t in transactions %}
-      <tr class="hover:bg-gray-50">
-        <td class="cursor-pointer px-4 py-3 whitespace-nowrap text-gray-600" onclick="openDetail('{{ t.id }}')">{{ t.date[:10] if t.date else '—' }}</td>
-        <td class="cursor-pointer px-4 py-3 text-gray-900" onclick="openDetail('{{ t.id }}')">{{ t.merchant_raw or 'Unknown' }}</td>
-        <td class="cursor-pointer px-4 py-3" onclick="openDetail('{{ t.id }}')">
+      <tr class="hover:bg-gray-50" data-id="{{ t.id }}">
+        <td class="cursor-pointer px-4 py-3 whitespace-nowrap text-gray-600" onclick="openDetail(this.parentElement.dataset.id)">{{ t.date[:10] if t.date else '—' }}</td>
+        <td class="cursor-pointer px-4 py-3 text-gray-900" onclick="openDetail(this.parentElement.dataset.id)">{{ t.merchant_raw or 'Unknown' }}</td>
+        <td class="cursor-pointer px-4 py-3" onclick="openDetail(this.parentElement.dataset.id)">
           <span class="inline-flex items-center gap-2 text-gray-600">
             {% if t.bank_logo %}
             <img src="{{ t.bank_logo }}" alt="" class="h-5 w-auto max-w-[60px] shrink-0 object-contain" />
@@ -33,8 +33,8 @@
             {{ t.bank or '—' }}
           </span>
         </td>
-        <td class="cursor-pointer px-4 py-3 text-gray-500" onclick="openDetail('{{ t.id }}')">{{ t.source or '—' }}</td>
-        <td class="cursor-pointer px-4 py-3 text-right font-semibold {{ 'text-credit' if t.type == 'credit' else 'text-debit' }}" onclick="openDetail('{{ t.id }}')">
+        <td class="cursor-pointer px-4 py-3 text-gray-500" onclick="openDetail(this.parentElement.dataset.id)">{{ t.source or '—' }}</td>
+        <td class="cursor-pointer px-4 py-3 text-right font-semibold {{ 'text-credit' if t.type == 'credit' else 'text-debit' }}" onclick="openDetail(this.parentElement.dataset.id)">
           {{ '+' if t.type == 'credit' else '-' }}₹{{ '%.2f' | format(t.amount or 0) }}
         </td>
       </tr>
@@ -125,7 +125,7 @@
       if (key === 'reviewed') value = value ? 'Yes' : 'No';
       fieldsEl.insertAdjacentHTML(
         'beforeend',
-        `<div class="flex justify-between gap-4"><dt class="text-gray-500">${label}</dt><dd class="text-right text-gray-900 break-words">${value}</dd></div>`
+        `<div class="flex justify-between gap-4"><dt class="text-gray-500">${label}</dt><dd class="text-right text-gray-900 break-words">${esc(value)}</dd></div>`
       );
     });
 
@@ -217,7 +217,7 @@
   function renderSplitSummary(txn) {
     const rows = txn.splits.map((s) => `
       <div class="flex items-center justify-between border-b border-gray-100 py-2 text-sm last:border-0">
-        <span class="text-gray-700">${s.contact_name || 'Unknown'}</span>
+        <span class="text-gray-700">${esc(s.contact_name || 'Unknown')}</span>
         <span class="font-medium text-gray-900">₹${Number(s.amount_owed || 0).toFixed(2)}</span>
       </div>`).join('');
     document.getElementById('split-body').innerHTML = `
@@ -273,13 +273,13 @@
       return `
         <div class="flex items-center justify-between rounded-lg px-2 py-2 hover:bg-gray-50">
           <label class="flex flex-1 cursor-pointer items-center gap-3">
-            <input type="checkbox" ${selected ? 'checked' : ''} onchange="toggleSplitContact('${c.id}')"
+            <input type="checkbox" ${selected ? 'checked' : ''} data-id="${esc(c.id)}" onchange="toggleSplitContact(this.dataset.id)"
                    class="h-4 w-4 rounded border-gray-300 text-brand focus:ring-brand" />
-            <span class="text-sm text-gray-900">${c.name}</span>
+            <span class="text-sm text-gray-900">${esc(c.name)}</span>
             ${recent && !selected ? '<span class="text-xs text-gray-400">recent</span>' : ''}
           </label>
           ${selected ? `<input type="number" step="0.01" value="${splitSelections[c.id]}"
-              onchange="setSplitAmount('${c.id}', this.value)"
+              data-id="${esc(c.id)}" onchange="setSplitAmount(this.dataset.id, this.value)"
               class="w-20 rounded border border-gray-200 px-2 py-1 text-right text-sm focus:border-brand focus:outline-none" />` : ''}
         </div>`;
     }).join('') || '<p class="py-6 text-center text-sm text-gray-400">No contacts found.</p>';

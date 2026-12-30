@@ -99,7 +99,8 @@
         window.location.href = (() => {
           try {
             const next = new URL(new URLSearchParams(window.location.search).get("next") || "/", window.location.origin);
-            return next.origin === window.location.origin ? next.pathname + next.search + next.hash : "/";
+            // The whole address, not just its path: a path can start with "//", which is another site.
+            return next.origin === window.location.origin ? next.href : "/";
           } catch {
             return "/";
           }

@@ -1,4 +1,5 @@
 import os
+import secrets
 from contextlib import contextmanager
 
 import psycopg
@@ -202,6 +203,28 @@ CREATE TABLE IF NOT EXISTS exchange_rates (
 """
 
 
+# Sign-in codes asked for in the last hour, which is what limits them (see
+# _count_code in main.py). The phone number and address are keyed hashes, and
+# rows are dropped once they're too old to count.
+OTP_REQUESTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS otp_requests (
+    id BIGSERIAL PRIMARY KEY,
+    phone TEXT NOT NULL,
+    address TEXT,
+    sent BOOLEAN NOT NULL DEFAULT TRUE,
+    requested_at TIMESTAMPTZ NOT NULL
+);
+"""
+
+# Only used when JWT_SECRET isn't set. See stored_jwt_secret.
+SERVER_SECRETS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS server_secrets (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+
 @contextmanager
 def get_db():
     if not DATABASE_URL:
@@ -229,6 +252,8 @@ def init_db() -> None:
         conn.execute(CARD_STATEMENTS_SCHEMA)
         conn.execute(PARSE_REPORTS_SCHEMA)
         conn.execute(EXCHANGE_RATES_SCHEMA)
+        conn.execute(OTP_REQUESTS_SCHEMA)
+        conn.execute(SERVER_SECRETS_SCHEMA)
         # Added after the initial table, so existing deployments need an
         # explicit migration rather than picking it up from CREATE TABLE IF
         # NOT EXISTS (a no-op once the table already exists). Lets an edit
@@ -243,21 +268,23 @@ def init_db() -> None:
         conn.execute("ALTER TABLE splits ADD COLUMN IF NOT EXISTS txn_date TEXT")
         conn.execute("ALTER TABLE splits ADD COLUMN IF NOT EXISTS txn_merchant TEXT")
         conn.execute("ALTER TABLE splits ADD COLUMN IF NOT EXISTS txn_amount REAL")
-        # Backfills existing web-authored splits (the only kind that could
-        # already be in this table) from the transaction they reference,
-        # which does exist for those, unlike a hypothetical phone-authored one.
-        conn.execute(
-            """UPDATE splits SET
-                 txn_date = t.date, txn_merchant = t.merchant_raw, txn_amount = t.amount
-               FROM transactions t
-               WHERE t.id = splits.transaction_id AND splits.txn_amount IS NULL"""
-        )
         # Multi-user migrations
         conn.execute("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS user_id TEXT")
         conn.execute("ALTER TABLE cards ADD COLUMN IF NOT EXISTS user_id TEXT")
         conn.execute("ALTER TABLE contacts ADD COLUMN IF NOT EXISTS user_id TEXT")
         conn.execute("ALTER TABLE splits ADD COLUMN IF NOT EXISTS user_id TEXT")
         conn.execute("ALTER TABLE settlements ADD COLUMN IF NOT EXISTS user_id TEXT")
+        # Backfills existing web-authored splits (the only kind that could
+        # already be in this table) from the transaction they reference,
+        # which does exist for those, unlike a hypothetical phone-authored one.
+        # Only from the same user's: this runs at every start, and a phone can
+        # send a split naming any transaction id it likes.
+        conn.execute(
+            """UPDATE splits SET
+                 txn_date = t.date, txn_merchant = t.merchant_raw, txn_amount = t.amount
+               FROM transactions t
+               WHERE t.id = splits.transaction_id AND t.user_id = splits.user_id AND splits.txn_amount IS NULL"""
+        )
         conn.execute("ALTER TABLE settlements ADD COLUMN IF NOT EXISTS unapplied_amount REAL DEFAULT 0")
         conn.execute("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS needs_contact_match INTEGER DEFAULT 0")
         conn.execute("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS location TEXT")
@@ -290,3 +317,31 @@ def init_db() -> None:
         # The foreign amount the app read, for a reported spend in another currency.
         conn.execute("ALTER TABLE parse_reports ADD COLUMN IF NOT EXISTS parsed_currency TEXT")
         conn.execute("ALTER TABLE parse_reports ADD COLUMN IF NOT EXISTS parsed_original_amount REAL")
+        # An id is only unique to one person: phones make them from a bank
+        # reference, which both sides of a transfer share, or take them from
+        # the address book, which on Android counts up from 1. While ids had to
+        # be unique across everyone, one user's rows could block or change
+        # another's. A unique index rather than a primary key, since rows from
+        # before there were users have no user_id.
+        for table in (
+            "transactions",
+            "splits",
+            "settlements",
+            "contacts",
+            "cards",
+            "reward_entries",
+            "card_statements",
+        ):
+            conn.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {table}_user_id_id ON {table} (user_id, id)")
+            conn.execute(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {table}_pkey")
+
+
+def stored_jwt_secret() -> str:
+    """A random secret for signing tokens, for a server that wasn't given one.
+    Kept in the database, or every restart would sign everyone out."""
+    with get_db() as conn:
+        conn.execute(
+            "INSERT INTO server_secrets (name, value) VALUES ('jwt', %s) ON CONFLICT (name) DO NOTHING",
+            (secrets.token_hex(32),),
+        )
+        return conn.execute("SELECT value FROM server_secrets WHERE name = 'jwt'").fetchone()["value"]
