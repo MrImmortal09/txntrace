@@ -25,6 +25,22 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 Open `http://localhost:8000`. For the phone to sync, it needs to reach this machine's IP (not `localhost`) on the same network — find it with `ipconfig getifaddr en0` (Wi-Fi) on macOS, then enter e.g. `http://192.168.1.10:8000` in the app's Settings screen.
 
+## Tests
+
+They need a Postgres of their own, on this machine, and empty it as they go. Nothing is sent to WhatsApp.
+
+```sh
+pip install pytest
+TEST_DB=postgresql://localhost/txntrace_test python -m pytest tests
+```
+
+## Limits
+
+- **Sign-in codes** (`app/main.py`): 2 an hour to a number, 30 from an address, 300 in all, counted in Postgres so a restart doesn't clear them. The store reviewers' number gets 5, since it's never messaged.
+- **Requests and their size** (`app/limits.py`): 120 a minute for a signed-in user, 300 for an address that isn't, and fewer for backups, reports and checking codes. A backup can be 32 MB, anything else 10 MB.
+
+A visitor's address is the one nginx saw, or `CF-Connecting-IP` when that one is Cloudflare's. The service's log should show Cloudflare's addresses (`162.158…`, `172.64…` to `172.71…`) or visitors' own. If every line says `127.0.0.1`, nginx isn't setting `X-Forwarded-For`, and the limits per address are off.
+
 ## Statement parsing: generic, not bank-specific
 
 Unlike the mobile app's SMS parsers (tuned against real bank SMS), the statement parser works off column-name and layout heuristics rather than a bank-specific template — matching headers like "Date"/"Narration"/"AMT", handling a single Debit/Credit indicator column as well as separate debit/credit amount columns, an amount with an embedded "Dr./Cr." suffix, non-comma-delimited "CSV" exports, and both modern (openpyxl) and legacy binary (xlrd) Excel formats regardless of what extension the bank gave the file. It has been validated against real HDFC/ICICI/SBI statement exports (CSV, XLS, and legacy XLS) — PDF statement parsing is comparatively weaker, since a PDF with no extractable table loses the information needed to tell which column an amount came from. If a new statement doesn't parse well, the fix is almost always adjusting the header-matching keywords, date formats, or direction-detection heuristic in `app/parsing.py` — send over a real (redacted) sample.
@@ -66,7 +82,7 @@ The other settings in `.env.example`:
 
 | Setting | What it's for |
 |---|---|
-| `JWT_SECRET` | Signs sign-in tokens. |
+| `JWT_SECRET` | Signs sign-in tokens, so whoever knows it can open any account. Make one with `openssl rand -hex 32`. Changing it signs everyone out. Unset, the server makes one and keeps it in the database. |
 | `WA_SERVER_URL`, `WA_API_KEY` | The WhatsApp server that sends sign-in codes. Unset, codes are printed to the log instead. |
 | `ADMIN_PHONES` | Comma-separated 10-digit numbers allowed to open the website. Unset, nobody can. |
 | `REVIEW_PHONE`, `REVIEW_CODE` | Optional sign-in for app store reviewers, who can't receive a WhatsApp code. A 10-digit number starting with 0 to 5, which no Indian mobile does, and a random 6-digit code. It opens only its own account. The deploy workflow writes both from the repository secrets of the same names; delete those and deploy again to turn it off. |
@@ -112,6 +128,10 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
+    # A backup is one request with the whole history in it. nginx stops at 1 MB
+    # unless told otherwise; the app stops at 32.
+    client_max_body_size 32m;
+
     listen 80;
 }
 EOF
@@ -127,6 +147,8 @@ sudo certbot --nginx -d <your-domain>
 ```
 
 Certbot's own systemd timer handles renewal from here — no extra scripting needed, since nginx (not the `ubuntu`-owned uvicorn process) is what reads the cert files. Once `https://<your-domain>` responds, update `SERVER_URL` in the mobile app's `.env` and re-save it in Settings if you'd previously set one there (an explicit save always overrides the built-in default).
+
+Then close port 8000, so nobody can go around nginx and HTTPS: change `--host 0.0.0.0` to `--host 127.0.0.1` in `/etc/systemd/system/txntrace.service`, run `sudo systemctl daemon-reload && sudo systemctl restart txntrace`, and remove both port 8000 rules from step 1.
 
 If the domain is proxied through Cloudflare (orange cloud), this needs no special handling — standard port 443 is always in Cloudflare's proxied-port list, unlike arbitrary high ports.
 
@@ -170,7 +192,7 @@ Once those three secrets exist, every push to `main` that touches `server/` will
 
 ## API
 
-- `POST /api/statements/parse` — multipart file upload, returns parsed rows (not yet saved).
-- `POST /api/transactions` — commits `{bank, rows}` to the database; re-importing the same statement is a no-op (rows are deduped by bank+date+amount+type+description).
+- `POST /api/statements/parse` — admin only: multipart file upload, returns parsed rows (not yet saved).
+- `POST /api/transactions` — admin only: commits `{bank, rows}` to the database; re-importing the same statement is a no-op (rows are deduped by bank+date+amount+type+description).
 - `GET /api/transactions` — all transactions, newest first.
 - `GET /api/transactions/export?since=<ISO timestamp>` — transactions created after `since`; this is what the mobile app calls.

@@ -1,10 +1,12 @@
 import hashlib
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile, Depends, Cookie
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -14,26 +16,36 @@ from starlette.responses import RedirectResponse, Response
 from urllib.parse import quote
 import os
 import hmac
+import math
 import jwt
 import httpx
 import secrets
 
 from .bank_styles import BANKS, FALLBACK, bank_style_for
-from .db import get_db, init_db
+from .db import get_db, init_db, stored_jwt_secret
 from .exchange_rates import rates_overview, start_background_refresh, stored_rates
+from .limits import LimitsMiddleware, in_minutes, visitor_ip
 from .parsing import parse_statement
 from .version import read_version_info
 
 BASE_DIR = Path(__file__).resolve().parent
 
-app = FastAPI(title="TxnTrace Server")
+log = logging.getLogger("txntrace")
+
+# No /docs or /openapi.json: nothing uses them, and /docs runs a script from a
+# CDN on the same site as the admin's session.
+app = FastAPI(title="TxnTrace Server", docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 templates.env.globals["version_info"] = {}
 
 VERSION_INFO: dict = {}
 
-JWT_SECRET = os.environ.get("JWT_SECRET", "txntrace_super_secret")
+JWT_SECRET = os.environ.get("JWT_SECRET", "")
+# Not secrets at all: unset, and the two values this public repository has
+# held. Whoever knows the secret can sign in as anyone, so startup swaps these
+# for a random one (_startup).
+PUBLIC_JWT_SECRETS = ("", "txntrace_super_secret", "your_super_secret_jwt_key")
 WA_SERVER_URL = os.environ.get("WA_SERVER_URL")
 WA_API_KEY = os.environ.get("WA_API_KEY")
 
@@ -98,6 +110,19 @@ def get_web_user(request: Request) -> str | None:
     user_id = payload.get("user_id")
     return user_id if _account_exists(user_id) else None
 
+def signed_user(request: Request) -> str | None:
+    """Whose token this is by its signature alone, for the request limits.
+    Says nothing about whether the account still exists, so it's never enough
+    to let anyone in: get_current_user and web_admin do that."""
+    scheme, _, bearer = request.headers.get("authorization", "").partition(" ")
+    raw_token = bearer.strip() if scheme.lower() == "bearer" else request.cookies.get(WEB_COOKIE)
+    try:
+        return jwt.decode(raw_token, JWT_SECRET, algorithms=["HS256"]).get("user_id") if raw_token else None
+    except jwt.InvalidTokenError:
+        return None
+
+app.add_middleware(LimitsMiddleware, signed_user=signed_user)
+
 def _account_exists(user_id: str | None) -> bool:
     # Tokens never expire, so without this a deleted account's token would
     # keep working, and its next sync or backup would bring the data back.
@@ -105,6 +130,12 @@ def _account_exists(user_id: str | None) -> bool:
         return False
     with get_db() as conn:
         return conn.execute("SELECT 1 FROM users WHERE id = %s", (user_id,)).fetchone() is not None
+
+def get_admin_user(user_id: str = Depends(get_current_user)) -> str:
+    # 404 rather than 403, so the admin API doesn't announce itself.
+    if user_id not in ADMIN_USER_IDS:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return user_id
 
 def web_admin(request: Request) -> str | Response:
     """Gate for every website page. The website is the admin's portal: the
@@ -121,35 +152,101 @@ def web_admin(request: Request) -> str | Response:
         return templates.TemplateResponse(request, "admin_only.html", status_code=403)
     return user_id
 
-# Sign-in codes, in memory. A code guards an account's data, and for the
-# numbers in ADMIN_PHONES every user's reported messages, so it has to be
-# hard to guess: it expires, a few wrong tries void it, and a number can only
-# ask for so many codes an hour. Together that allows ~25 guesses an hour at a
-# 6-digit code.
+# Sign-in codes. A code guards an account's data, and for the numbers in
+# ADMIN_PHONES every user's reported messages, so it has to be hard to guess:
+# it expires, a few wrong tries void it, and a number can only be sent so many
+# an hour. Together that allows 10 guesses an hour at a 6-digit code.
 OTP_TTL = timedelta(minutes=10)
 OTP_MAX_ATTEMPTS = 5
 OTP_RESEND_AFTER = timedelta(seconds=30)
-OTP_MAX_PER_HOUR = 5
+
+# How many codes can be asked for in any OTP_WINDOW. The last two keep this from
+# being used to message strangers. Per address is well above what one household
+# or office needs, because mobile carriers put many people behind one.
+OTP_WINDOW = timedelta(hours=1)
+OTP_MAX_PER_PHONE = 2
+OTP_MAX_TRIES = 5  # Including the ones WhatsApp turned down, which aren't held against the 2.
+OTP_MAX_PER_ADDRESS = 30
+OTP_MAX_TOTAL = 300
+# The app store reviewers' number is never messaged, so it only has to be hard
+# to guess: 25 tries an hour.
+OTP_MAX_FOR_REVIEW = 5
+
+OTP_LOCK = 7_210_431  # Any number, as long as nothing else locks on it.
 
 OTP_STORE: dict[str, dict] = {}  # phone -> {"code", "expires", "attempts"}
-OTP_REQUESTS: dict[str, list[datetime]] = {}  # phone -> when codes were sent, last hour
+
+
+def _too_many_codes(why: str, wait: timedelta) -> HTTPException:
+    seconds = max(1, math.ceil(wait.total_seconds()))
+    again = f"{seconds} seconds" if seconds < 60 else in_minutes(seconds)
+    return HTTPException(status_code=429, detail=f"{why} Try again in {again}.", headers={"Retry-After": str(seconds)})
+
+
+def _otp_key(value: str) -> str:
+    # The limits only have to recognise a number or address, not read it back.
+    return hmac.new(JWT_SECRET.encode(), value.encode(), hashlib.sha256).hexdigest()
+
+
+def _count_code(phone: str, address: str | None, reviewer: bool) -> int:
+    """Counts a code against the limits before it's sent and returns its row, or
+    raises a 429 saying when to try again. In Postgres because every deploy
+    restarts the server, which would otherwise clear the count. The lock makes
+    requests take turns, so two at once can't both have the last code."""
+    phone_key = _otp_key(phone)
+    address_key = "review" if reviewer else _otp_key(address) if address else None
+    if reviewer:
+        limits = [(OTP_MAX_FOR_REVIEW, "Too many codes asked for this number.", "phone = %s", [phone_key])]
+    else:
+        limits = [
+            (OTP_MAX_PER_PHONE, f"Only {OTP_MAX_PER_PHONE} codes an hour can be sent to a number.", "phone = %s AND sent", [phone_key]),
+            (OTP_MAX_TRIES, "Too many codes asked for this number.", "phone = %s", [phone_key]),
+            (OTP_MAX_PER_ADDRESS, "Too many codes asked for from your network.", "address = %s", [address_key]),
+            (OTP_MAX_TOTAL, "Too many people are signing in right now.", "address IS DISTINCT FROM 'review'", []),
+        ]
+    with get_db() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (OTP_LOCK,))
+        now = datetime.now(timezone.utc)
+        conn.execute("DELETE FROM otp_requests WHERE requested_at <= %s", (now - OTP_WINDOW,))
+        last = conn.execute(
+            "SELECT MAX(requested_at) AS at FROM otp_requests WHERE phone = %s AND sent", (phone_key,)
+        ).fetchone()["at"]
+        if last and now - last < OTP_RESEND_AFTER:
+            raise _too_many_codes("A code was just sent.", last + OTP_RESEND_AFTER - now)
+        for most, why, where, params in limits:
+            # With `most` codes already in the window, the next one has to wait
+            # for the oldest of the latest `most` to leave it.
+            oldest = conn.execute(
+                f"SELECT requested_at AS at FROM otp_requests WHERE {where} ORDER BY requested_at DESC OFFSET %s LIMIT 1",
+                (*params, most - 1),
+            ).fetchone()
+            if oldest:
+                raise _too_many_codes(why, oldest["at"] + OTP_WINDOW - now)
+        return conn.execute(
+            "INSERT INTO otp_requests (phone, address, requested_at) VALUES (%s, %s, %s) RETURNING id",
+            (phone_key, address_key, now),
+        ).fetchone()["id"]
+
+
+def _code_not_sent(request_id: int) -> None:
+    with get_db() as conn:
+        conn.execute("UPDATE otp_requests SET sent = FALSE WHERE id = %s", (request_id,))
 
 
 @app.post("/api/auth/request-otp")
-async def request_otp(payload: dict):
+async def request_otp(payload: dict, request: Request):
     phone = str(payload.get("phone") or "")
-    if len(phone) != 10 or not phone.isdigit():
+    # isascii, because isdigit is also true of digits in other scripts, and each
+    # way of writing a number would get codes of its own.
+    if len(phone) != 10 or not (phone.isascii() and phone.isdigit()):
         raise HTTPException(status_code=400, detail="Invalid Indian phone number")
 
-    now = datetime.now(timezone.utc)
-    recent = [t for t in OTP_REQUESTS.get(phone, []) if now - t < timedelta(hours=1)]
-    if recent and now - recent[-1] < OTP_RESEND_AFTER:
-        raise HTTPException(status_code=429, detail="A code was just sent. Wait a few seconds before asking for another.")
-    if len(recent) >= OTP_MAX_PER_HOUR:
-        raise HTTPException(status_code=429, detail="Too many codes asked for this number. Try again in an hour.")
-    OTP_REQUESTS[phone] = recent + [now]
-
     reviewer = REVIEW_LOGIN and phone == REVIEW_PHONE
+    request_id = await run_in_threadpool(_count_code, phone, visitor_ip(request), reviewer)
+
+    now = datetime.now(timezone.utc)
+    for old in [p for p, entry in OTP_STORE.items() if now > entry["expires"]]:
+        del OTP_STORE[old]
     otp = REVIEW_CODE if reviewer else f"{secrets.randbelow(900_000) + 100_000}"
     OTP_STORE[phone] = {"code": otp, "expires": now + OTP_TTL, "attempts": 0}
 
@@ -163,6 +260,9 @@ async def request_otp(payload: dict):
     chat_id = f"91{phone}@s.whatsapp.net"
     text = f"Your OTP is: *{otp}*\\nValid for 10 minutes. Do not share with anyone."
     
+    # What went wrong is for the log. The app shows `detail` to whoever is
+    # signing in, and the WhatsApp server's answer isn't theirs to read.
+    not_sent = HTTPException(status_code=500, detail="Couldn't send the code on WhatsApp. Try again in a few minutes.")
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
@@ -170,10 +270,16 @@ async def request_otp(payload: dict):
                 headers={"Content-Type": "application/json", "key": WA_API_KEY},
                 json={"chatId": chat_id, "text": text}
             )
-            if resp.status_code != 200:
-                raise HTTPException(status_code=500, detail=f"WhatsApp server returned {resp.status_code}: {resp.text}")
     except httpx.RequestError as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to connect to WhatsApp server: {str(exc)}")
+        log.error("Sign-in code not sent: %s", type(exc).__name__)
+        # A connection that was made and then timed out may still have delivered it.
+        if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+            await run_in_threadpool(_code_not_sent, request_id)
+        raise not_sent
+    if resp.status_code != 200:
+        log.error("Sign-in code not sent: WhatsApp server returned %s", resp.status_code)
+        await run_in_threadpool(_code_not_sent, request_id)
+        raise not_sent
     return {"success": True}
 
 @app.post("/api/auth/verify-otp")
@@ -185,7 +291,7 @@ async def verify_otp(payload: dict, request: Request):
         OTP_STORE.pop(phone, None)
         raise HTTPException(status_code=401, detail="This code has expired. Ask for a new one.")
     entry["attempts"] += 1
-    if not hmac.compare_digest(entry["code"], otp):
+    if not hmac.compare_digest(entry["code"].encode(), otp.encode()):
         if entry["attempts"] >= OTP_MAX_ATTEMPTS:
             OTP_STORE.pop(phone, None)
             raise HTTPException(status_code=401, detail="Too many wrong codes. Ask for a new one.")
@@ -241,7 +347,13 @@ def privacy_page(request: Request):
 
 @app.on_event("startup")
 def _startup() -> None:
+    global JWT_SECRET
     init_db()
+    if JWT_SECRET.strip() in PUBLIC_JWT_SECRETS:
+        JWT_SECRET = stored_jwt_secret()
+        log.warning("JWT_SECRET is unset or a published example, so the server is using one it made. Set your own in .env.")
+    elif len(JWT_SECRET) < 32:
+        log.warning("JWT_SECRET is short enough to be guessed from a token. Use 32 random characters or more.")
     VERSION_INFO.update(read_version_info())
     templates.env.globals["version_info"] = VERSION_INFO
     start_background_refresh()
@@ -291,7 +403,7 @@ def transactions_page(request: Request):
         # off actual past splits, so the picker feels consistent either side.
         recency_rows = conn.execute(
             """SELECT s.contact_id as contact_id, MAX(t.date) as last_used
-               FROM splits s JOIN transactions t ON t.id = s.transaction_id
+               FROM splits s JOIN transactions t ON t.id = s.transaction_id AND t.user_id = s.user_id
                WHERE s.user_id = %s
                GROUP BY s.contact_id""", (user_id,)
         ).fetchall()
@@ -363,7 +475,7 @@ def api_export_card_history(user_id: str = Depends(get_current_user)):
 
 
 @app.post("/api/cards")
-async def api_create_card(payload: dict[str, Any], user_id: str = Depends(get_current_user)):
+def api_create_card(payload: dict[str, Any], user_id: str = Depends(get_current_user)):
     name = (payload.get("name") or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Card name is required.")
@@ -388,7 +500,7 @@ async def api_create_card(payload: dict[str, Any], user_id: str = Depends(get_cu
 
 
 @app.put("/api/cards/{card_id}")
-async def api_update_card(card_id: str, payload: dict[str, Any], user_id: str = Depends(get_current_user)):
+def api_update_card(card_id: str, payload: dict[str, Any], user_id: str = Depends(get_current_user)):
     with get_db() as conn:
         cur = conn.execute(
             """UPDATE cards SET name = %s, bank = %s, last4 = %s, credit_limit = %s,
@@ -457,7 +569,7 @@ def api_list_contacts(user_id: str = Depends(get_current_user)):
 
 
 @app.post("/api/transactions/{txn_id}/splits")
-async def api_create_splits(txn_id: str, payload: dict[str, Any], user_id: str = Depends(get_current_user)):
+def api_create_splits(txn_id: str, payload: dict[str, Any], user_id: str = Depends(get_admin_user)):
     """Create-once, like the phone's own split modal: a transaction is
     split a single time, not repeatedly edited, so there's no update path
     to keep in sync — only a 409 if it's already split. Also marks the
@@ -557,7 +669,7 @@ def api_sync_splits_from_phone(payload: dict[str, Any], user_id: str = Depends(g
                    (id, transaction_id, contact_id, contact_name, amount_owed, original_amount, settled, created_at,
                     txn_date, txn_merchant, txn_amount, user_id)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                   ON CONFLICT (id) DO UPDATE SET
+                   ON CONFLICT (user_id, id) DO UPDATE SET
                      amount_owed = EXCLUDED.amount_owed,
                      original_amount = COALESCE(EXCLUDED.original_amount, splits.original_amount),
                      settled = EXCLUDED.settled""",
@@ -595,7 +707,7 @@ def api_sync_settlements_from_phone(payload: dict[str, Any], user_id: str = Depe
                 """INSERT INTO settlements
                    (id, contact_id, contact_name, amount, unapplied_amount, transaction_id, matched_split_id, date, created_at, user_id)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                   ON CONFLICT (id) DO UPDATE SET
+                   ON CONFLICT (user_id, id) DO UPDATE SET
                      unapplied_amount = excluded.unapplied_amount""",
                 records,
             )
@@ -695,8 +807,11 @@ def friend_detail_page(request: Request, contact_id: str):
 
 
 @app.post("/api/statements/parse")
-async def api_parse_statement(file: UploadFile = File(...), user_id: str = Depends(get_current_user)):
-    raw = await file.read()
+def api_parse_statement(file: UploadFile = File(...), user_id: str = Depends(get_admin_user)):
+    """Admin only, as the website's import page is: opening a PDF or
+    spreadsheet from anyone at all is a risk the app never needs, since it
+    reads statements on the phone. The same goes for committing the rows."""
+    raw = file.file.read()
     try:
         rows = parse_statement(file.filename or "", raw)
     except ValueError as exc:
@@ -710,7 +825,7 @@ async def api_parse_statement(file: UploadFile = File(...), user_id: str = Depen
 
 
 @app.post("/api/transactions")
-async def api_commit_transactions(payload: dict[str, Any], user_id: str = Depends(get_current_user)):
+def api_commit_transactions(payload: dict[str, Any], user_id: str = Depends(get_admin_user)):
     bank = payload.get("bank") or "Unknown Bank"
     rows = payload.get("rows") or []
     if not rows:
@@ -725,7 +840,7 @@ async def api_commit_transactions(payload: dict[str, Any], user_id: str = Depend
                 """INSERT INTO transactions
                    (id, bank, amount, type, merchant_raw, date, source, category, note, created_at, updated_at, user_id)
                    VALUES (%s, %s, %s, %s, %s, %s, 'statement', %s, %s, %s, %s, %s)
-                   ON CONFLICT (id) DO NOTHING""",
+                   ON CONFLICT (user_id, id) DO NOTHING""",
                 (
                     txn_id,
                     bank,
@@ -745,7 +860,7 @@ async def api_commit_transactions(payload: dict[str, Any], user_id: str = Depend
 
 
 @app.put("/api/transactions/{txn_id}")
-async def api_update_transaction_note(txn_id: str, payload: dict[str, Any], user_id: str = Depends(get_current_user)):
+def api_update_transaction_note(txn_id: str, payload: dict[str, Any], user_id: str = Depends(get_current_user)):
     """Edits a transaction's note from the web. updated_at (not created_at,
     which never changes) is what /api/transactions/export keys its delta
     sync on, so this is what makes the edit actually reach the phone on its
@@ -812,13 +927,6 @@ def _as_float(value: Any) -> float | None:
         return float(value) if value is not None else None
     except (TypeError, ValueError):
         return None
-
-
-def get_admin_user(user_id: str = Depends(get_current_user)) -> str:
-    # 404 rather than 403, so the admin API doesn't announce itself.
-    if user_id not in ADMIN_USER_IDS:
-        raise HTTPException(status_code=404, detail="Not Found")
-    return user_id
 
 
 @app.post("/api/parse-reports")
@@ -955,7 +1063,7 @@ def api_delete_parse_report(report_id: str, _: str = Depends(get_admin_user)):
 
 
 @app.post("/api/admin/clear-db")
-async def api_clear_db(payload: dict[str, Any], user_id: str = Depends(get_current_user)):
+def api_clear_db(payload: dict[str, Any], user_id: str = Depends(get_current_user)):
     """Wipes every table for the user — transactions, cards, contacts, splits.
     The confirm phrase acts as a guard against firing this by accident."""
     if payload.get("confirm") != "CLEAR":
@@ -1105,7 +1213,7 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                     original_currency, original_amount, fx_rate, fx_markup, kind, user_id)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                            %s, %s, %s, %s, %s)
-                   ON CONFLICT (id) DO UPDATE SET
+                   ON CONFLICT (user_id, id) DO UPDATE SET
                      bank = EXCLUDED.bank,
                      amount = EXCLUDED.amount,
                      type = EXCLUDED.type,
@@ -1132,9 +1240,7 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                      original_amount = EXCLUDED.original_amount,
                      fx_rate = EXCLUDED.fx_rate,
                      fx_markup = EXCLUDED.fx_markup,
-                     kind = EXCLUDED.kind,
-                     user_id = EXCLUDED.user_id
-                   WHERE transactions.user_id = EXCLUDED.user_id OR transactions.user_id IS NULL""",
+                     kind = EXCLUDED.kind""",
                 tx_records,
             )
 
@@ -1163,7 +1269,7 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                    (id, transaction_id, contact_id, contact_name, amount_owed, original_amount,
                     settled, created_at, txn_date, txn_merchant, txn_amount, user_id)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                   ON CONFLICT (id) DO UPDATE SET
+                   ON CONFLICT (user_id, id) DO UPDATE SET
                      transaction_id = EXCLUDED.transaction_id,
                      contact_id = EXCLUDED.contact_id,
                      contact_name = EXCLUDED.contact_name,
@@ -1172,9 +1278,7 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                      settled = EXCLUDED.settled,
                      txn_date = EXCLUDED.txn_date,
                      txn_merchant = EXCLUDED.txn_merchant,
-                     txn_amount = EXCLUDED.txn_amount,
-                     user_id = EXCLUDED.user_id
-                   WHERE splits.user_id = EXCLUDED.user_id OR splits.user_id IS NULL""",
+                     txn_amount = EXCLUDED.txn_amount""",
                 split_records,
             )
 
@@ -1201,7 +1305,7 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                    (id, contact_id, contact_name, amount, unapplied_amount, transaction_id,
                     matched_split_id, date, created_at, user_id)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                   ON CONFLICT (id) DO UPDATE SET
+                   ON CONFLICT (user_id, id) DO UPDATE SET
                      contact_id = EXCLUDED.contact_id,
                      contact_name = EXCLUDED.contact_name,
                      amount = EXCLUDED.amount,
@@ -1209,9 +1313,7 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                      transaction_id = EXCLUDED.transaction_id,
                      matched_split_id = EXCLUDED.matched_split_id,
                      date = EXCLUDED.date,
-                     created_at = EXCLUDED.created_at,
-                     user_id = EXCLUDED.user_id
-                   WHERE settlements.user_id = EXCLUDED.user_id OR settlements.user_id IS NULL""",
+                     created_at = EXCLUDED.created_at""",
                 settlement_records,
             )
 
@@ -1243,7 +1345,7 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                    (id, name, bank, last4, credit_limit, is_credit_card, custom_pattern, created_at,
                     statement_day, due_day, reward_preset, reward_program, origin, forex_markup, user_id)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                   ON CONFLICT (id) DO UPDATE SET
+                   ON CONFLICT (user_id, id) DO UPDATE SET
                      name = EXCLUDED.name,
                      bank = EXCLUDED.bank,
                      last4 = EXCLUDED.last4,
@@ -1255,9 +1357,7 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                      reward_preset = EXCLUDED.reward_preset,
                      reward_program = EXCLUDED.reward_program,
                      origin = EXCLUDED.origin,
-                     forex_markup = EXCLUDED.forex_markup,
-                     user_id = EXCLUDED.user_id
-                   WHERE cards.user_id = EXCLUDED.user_id OR cards.user_id IS NULL""",
+                     forex_markup = EXCLUDED.forex_markup""",
                 card_records,
             )
 
@@ -1283,7 +1383,7 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                 """INSERT INTO reward_entries
                    (id, card_id, kind, cycle_key, units, amount, note, date, created_at, user_id)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                   ON CONFLICT (id) DO UPDATE SET
+                   ON CONFLICT (user_id, id) DO UPDATE SET
                      card_id = EXCLUDED.card_id,
                      kind = EXCLUDED.kind,
                      cycle_key = EXCLUDED.cycle_key,
@@ -1291,9 +1391,7 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                      amount = EXCLUDED.amount,
                      note = EXCLUDED.note,
                      date = EXCLUDED.date,
-                     created_at = EXCLUDED.created_at,
-                     user_id = EXCLUDED.user_id
-                   WHERE reward_entries.user_id = EXCLUDED.user_id""",
+                     created_at = EXCLUDED.created_at""",
                 reward_records,
             )
 
@@ -1315,14 +1413,12 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
                 """INSERT INTO card_statements
                    (id, card_id, statement_date, billed_amount, created_at, paid_at, user_id)
                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                   ON CONFLICT (id) DO UPDATE SET
+                   ON CONFLICT (user_id, id) DO UPDATE SET
                      card_id = EXCLUDED.card_id,
                      statement_date = EXCLUDED.statement_date,
                      billed_amount = EXCLUDED.billed_amount,
                      created_at = EXCLUDED.created_at,
-                     paid_at = EXCLUDED.paid_at,
-                     user_id = EXCLUDED.user_id
-                   WHERE card_statements.user_id = EXCLUDED.user_id""",
+                     paid_at = EXCLUDED.paid_at""",
                 statement_records,
             )
 
@@ -1341,10 +1437,8 @@ def api_backup_upload(payload: dict[str, Any], user_id: str = Depends(get_curren
             cur.executemany(
                 """INSERT INTO contacts (id, name, created_at, user_id)
                    VALUES (%s, %s, %s, %s)
-                   ON CONFLICT (id) DO UPDATE SET
-                     name = EXCLUDED.name,
-                     user_id = EXCLUDED.user_id
-                   WHERE contacts.user_id = EXCLUDED.user_id OR contacts.user_id IS NULL""",
+                   ON CONFLICT (user_id, id) DO UPDATE SET
+                     name = EXCLUDED.name""",
                 contact_records,
             )
 
