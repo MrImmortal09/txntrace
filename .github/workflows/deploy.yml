@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Everything happens over SSH, so the job's GitHub token needs nothing.
+permissions: {}
+
 concurrency:
   group: deploy-server
   cancel-in-progress: false
@@ -16,7 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: SSH in and redeploy
-        uses: appleboy/ssh-action@v1
+        # Pinned to a commit, since whoever can move a tag there gets the VM's key.
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         env:
           REVIEW_PHONE: ${{ secrets.REVIEW_PHONE }}
           REVIEW_CODE: ${{ secrets.REVIEW_CODE }}
